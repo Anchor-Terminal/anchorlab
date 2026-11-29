@@ -783,7 +783,8 @@ const ResultsPage = 500
 // results answers GET /v1/results?after=N with the result lines after line N, in the export format
 // (journal.Export): the lines as the harness wrote them, which are already only numbers and fixed
 // words, and which the site checks one field at a time all the same. The site keeps N and asks
-// for what came after it.
+// for what came after it. With v=2 the first line names the file too (journal.ExportNamed), so the
+// site can tell a file started again from the one it was reading.
 func (sv *Server) results(w http.ResponseWriter, r *http.Request) {
 	after, err := strconv.Atoi(r.URL.Query().Get("after"))
 	if err != nil || after < 0 {
@@ -791,7 +792,11 @@ func (sv *Server) results(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var buf bytes.Buffer
-	if err := journal.Export(sv.Config.State, after, ResultsPage, &buf); err != nil {
+	export := journal.Export
+	if r.URL.Query().Get("v") == "2" {
+		export = journal.ExportNamed // the site that asks for it gets the file named too
+	}
+	if err := export(sv.Config.State, after, ResultsPage, &buf); err != nil {
 		http.Error(w, "results", http.StatusInternalServerError)
 		return
 	}

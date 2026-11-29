@@ -12,6 +12,8 @@ package journal
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -423,15 +425,36 @@ func DoneSkip(state, model string) {
 // ExportVersion is the first line of an export: the format, then the line the next ask starts after.
 const ExportVersion = "anchor-lab-export/1"
 
+// ExportNamedVersion is the same with a third field, the file the lines come from (ExportNamed).
+const ExportNamedVersion = "anchor-lab-export/2"
+
 // Export writes results.ndjson from the line after `after`: a first line "anchor-lab-export/1 N",
 // then the lines as they are in the file. N is the line the next ask should start after. At most
 // max lines are sent when max is above 0, and N then stops at the last one sent. A last line with
 // no newline yet is being written and waits for the next ask. N below after means the file is
 // shorter than the asker thinks, and it should start again from 0.
-func Export(dir string, after, max int, w io.Writer) error {
+func Export(dir string, after, max int, w io.Writer) error { return export(dir, after, max, w, false) }
+
+// ExportNamed is Export with the file named: a first line "anchor-lab-export/2 N F", where F is
+// the first 16 hex digits of the SHA-256 of the file's first whole line, "-" while it has none. The
+// harness only ever appends, so F stays the same for the life of the file; a file started again
+// (a box set up afresh) has a new first line and a new F. A count alone can't tell: a new file that
+// has already grown past where the site read up to looks like the old one, and its first lines
+// would be skipped (Anchor Terminal's docs/design/state-machines.md, LabCursor).
+func ExportNamed(dir string, after, max int, w io.Writer) error {
+	return export(dir, after, max, w, true)
+}
+
+func export(dir string, after, max int, w io.Writer, named bool) error {
+	head := func(n int, file string) string {
+		if named {
+			return fmt.Sprintf("%s %d %s\n", ExportNamedVersion, n, file)
+		}
+		return fmt.Sprintf("%s %d\n", ExportVersion, n)
+	}
 	f, err := os.Open(filepath.Join(dir, "results.ndjson"))
 	if os.IsNotExist(err) {
-		_, err = fmt.Fprintf(w, "%s 0\n", ExportVersion)
+		_, err = io.WriteString(w, head(0, "-"))
 		return err
 	}
 	if err != nil {
@@ -441,12 +464,17 @@ func Export(dir string, after, max int, w io.Writer) error {
 	br := bufio.NewReaderSize(f, 64<<10)
 	var lines [][]byte
 	n := 0
+	file := "-"
 	for {
 		line, err := br.ReadBytes('\n')
 		if err != nil { // io.EOF, with or without a half-written line
 			break
 		}
 		n++
+		if n == 1 {
+			sum := sha256.Sum256(line)
+			file = hex.EncodeToString(sum[:8])
+		}
 		if n > after {
 			lines = append(lines, line)
 			if max > 0 && len(lines) == max {
@@ -455,7 +483,7 @@ func Export(dir string, after, max int, w io.Writer) error {
 		}
 	}
 	bw := bufio.NewWriter(w)
-	fmt.Fprintf(bw, "%s %d\n", ExportVersion, n)
+	bw.WriteString(head(n, file))
 	for _, l := range lines {
 		bw.Write(l)
 	}

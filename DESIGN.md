@@ -881,6 +881,14 @@ small, they use the standard library only, and they treat everything above as da
   the line to ask from next. They're already only numbers and fixed words, and the site checks each
   field anyway. The SSH `sync export` answers the same; HTTP is the one in use, because the port,
   its three walls and the site's client were there already for the stats.
+- **An export names the file it comes from, when asked.** `GET /v1/results?after=N&v=2` answers
+  `anchor-lab-export/2 N F`, where F is the start of the SHA-256 of the file's first whole line.
+  The site used to take "fewer lines than I've read" as the sign of a file started again, and a
+  new file already longer than that read as the old one, so its first lines were never collected
+  (Anchor Terminal's docs/design/state-machines.md, LabCursor). The harness only appends, so the
+  first line, and F, stay the same for the life of the file. Without `v=2` the answer is version 1
+  as before, so a site and a box can be updated in either order. The SSH `sync export` stays at
+  version 1: nothing uses it.
 - **Testing again is a request in the inbox, like a bench.** `anchor-lab retest` names servers, or
   every one the model failed, or all of them, and a model. The harness runs it between two tests
   as its own user, so it needs no sudo. A slug that isn't on the target list is skipped, so a

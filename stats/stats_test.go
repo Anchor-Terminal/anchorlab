@@ -180,6 +180,9 @@ func TestServer(t *testing.T) {
 	if w := ask("192.168.1.100:5000", "GET", "/v1/results?after=0"); w.Code != 200 || !strings.HasPrefix(w.Body.String(), journal.ExportVersion+" ") {
 		t.Errorf("results: %d %s", w.Code, w.Body)
 	}
+	if w := ask("192.168.1.100:5000", "GET", "/v1/results?after=0&v=2"); w.Code != 200 || !strings.HasPrefix(w.Body.String(), journal.ExportNamedVersion+" ") {
+		t.Errorf("results, named: %d %s", w.Code, w.Body)
+	}
 	for _, q := range []string{"", "?after=-1", "?after=x"} {
 		if w := ask("192.168.1.100:5000", "GET", "/v1/results"+q); w.Code != http.StatusBadRequest {
 			t.Errorf("results%s: %d", q, w.Code)

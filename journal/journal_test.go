@@ -69,6 +69,45 @@ func TestExport(t *testing.T) {
 	}
 }
 
+// A named export says which file the lines come from: the same name for as long as the file is
+// only appended to, a new one for a file started again, "-" while there's no whole line.
+func TestExportNamed(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "results.ndjson")
+	head := func(after int) []string {
+		t.Helper()
+		var b bytes.Buffer
+		if err := ExportNamed(dir, after, 0, &b); err != nil {
+			t.Fatal(err)
+		}
+		first, _, _ := strings.Cut(b.String(), "\n")
+		return strings.Fields(first)
+	}
+	if h := head(0); len(h) != 3 || h[0] != ExportNamedVersion || h[1] != "0" || h[2] != "-" {
+		t.Errorf("no file yet: %v", h)
+	}
+	os.WriteFile(path, []byte("{\"n\":1"), 0o640)
+	if h := head(0); h[1] != "0" || h[2] != "-" {
+		t.Errorf("only a line being written: %v", h)
+	}
+	os.WriteFile(path, []byte("{\"n\":1}\n{\"n\":2}\n"), 0o640)
+	first := head(0)
+	if first[1] != "2" || len(first[2]) != 16 {
+		t.Fatalf("two lines: %v", first)
+	}
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o640)
+	f.WriteString("{\"n\":3}\n")
+	f.Close()
+	if h := head(2); h[1] != "3" || h[2] != first[2] {
+		t.Errorf("after an append the file has another name: %v, was %v", h, first)
+	}
+	// started again, and already longer than where the reader got to
+	os.WriteFile(path, []byte("{\"n\":10}\n{\"n\":11}\n{\"n\":12}\n{\"n\":13}\n"), 0o640)
+	if h := head(3); h[1] != "4" || h[2] == first[2] {
+		t.Errorf("a file started again has the old name: %v", h)
+	}
+}
+
 // Retest requests come out oldest first, with the model and the slugs they name.
 func TestRetestRequests(t *testing.T) {
 	state := t.TempDir()

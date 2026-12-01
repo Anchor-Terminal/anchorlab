@@ -302,6 +302,7 @@ plain model's, at the publisher's settings.
 | `qwen3.8-27b+q4-mtp-t0.6` | Q4_K_M and `mtp-…Q4_0`, 21.1 GB | the 4-bit build, the MTP heads and temperature 0.6 |
 | `qwen3.8-27b+nothink-t0.8` | Q8_0, 28.6 GB | thinking off, temperature 0.8 and top_p 1.0 |
 | `qwen3.8-27b+opencode` | Q8_0 and `…opencode-lora-F16`, 28.9 GB | the one above with harness-hub's LoRA adapter for the OpenCode agent |
+| `inkling-2-mini+pi` | Q8_0 and `…pi-adapted-lora-F16`, 27.8 GB | `inkling-2-mini` with harness-hub's LoRA adapter for the pi agent |
 
 The drafts are ggml-org's, beside the model in `ggml-org/Qwen3.8-27B-GGUF`. A preset names the
 draft with `spec-draft-model`, and llama-server reads from the file which kind of draft it is
@@ -333,6 +334,25 @@ hasn't been evaluated again, and neither variant has run on the box.
 models/fetch.sh qwen3.8-27b+opencode     # the adapter, 0.3 GB: the Q8_0 file is here already
 anchor-lab eval -model qwen3.8-27b+nothink-t0.8
 anchor-lab eval -model qwen3.8-27b+opencode
+```
+
+**A second harness adapter.** `inkling-2-mini+pi` loads
+[harness-hub's pi adapter](https://huggingface.co/harness-hub/Inkling-2-Mini-pi-adapted) on top of
+`inkling-2-mini`'s own Q8_0 file, the base its GGUF card names: 27 MB as a GGUF, trained with
+reinforcement learning (TRL's AsyncGRPO) to be the model behind the pi coding agent, Apache-2.0. Its
+card reports, under pi with a one-hour limit a task, 44.2% to 56.9% on Terminal-Bench 2.1 (avg@3) and
+56.2% to 70.8% (pass@3), and with four hours a task 58.1% to 61.0%, which it calls not significant:
+the adapter does the same work with fewer tool calls and fewer tokens, and the gain comes from
+finishing inside the time. The card says to keep the default reasoning effort, high, and evaluates
+at temperature 1.0, which are `inkling-2-mini`'s own settings here, so the plain model is its
+partner as it stands. The card's own runs were on vLLM; it gives the llama.cpp command this preset
+follows and doesn't report a score for the GGUF build. The evaluation gives each question a
+fixed number of turns, so this pair asks whether an adapter that saves turns in pi saves them in
+our harness, where the turns are Go programs against a server's tools.
+
+```
+models/fetch.sh inkling-2-mini+pi        # the adapter, 27 MB: the Q8_0 file is inkling-2-mini's
+anchor-lab eval -model inkling-2-mini+pi
 ```
 
 Another variant is a section and its lines, the same way: copy the model's section, change one

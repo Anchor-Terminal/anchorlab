@@ -1,6 +1,6 @@
 # The models MODELS.md runs, one file a line: the name the harness asks for, the folder it goes in
 # under the models folder, the Hugging Face repository, the file, its size in bytes and its SHA-256
-# as the Hub gave them on 17 and 18 November 2026 (the OpenCode adapter's on 22 November, Inkling 2 Mini's on 24 November). fetch.sh downloads and checks against these; a
+# as the Hub gave them on 17 and 18 November 2026 (the OpenCode adapter's on 22 November, Inkling 2 Mini's on 24 November, its pi adapter's on 2 December). fetch.sh downloads and checks against these; a
 # file the publisher has replaced since fails the check, and its line is updated by hand after a
 # look.
 #
@@ -66,3 +66,5 @@ qwen3.8-27b+q4-mtp-t0.6         qwen/qwen3.8-27b                       ggml-org/
 qwen3.8-27b+nothink-t0.8        qwen/qwen3.8-27b                       ggml-org/Qwen3.8-27B-GGUF                                      Qwen3.8-27B-Q8_0.gguf                                                      28595763840  6bc9e7220d8400574fd62df25f04a961cb5cbb0d766cf0118c21c36c0059c35a
 qwen3.8-27b+opencode            qwen/qwen3.8-27b                       ggml-org/Qwen3.8-27B-GGUF                                      Qwen3.8-27B-Q8_0.gguf                                                      28595763840  6bc9e7220d8400574fd62df25f04a961cb5cbb0d766cf0118c21c36c0059c35a
 qwen3.8-27b+opencode            qwen/qwen3.8-27b                       harness-hub/Qwen3.8-27B-opencode-adapted-GGUF                  Qwen3.8-27B-opencode-lora-F16.gguf                                         318802400    46bfab85a002fdc4366895c88e50d6f692b176fecabe1a3cced37b44a89815b3
+inkling-2-mini+pi               thinkingmachines/inkling-2-mini        ggml-org/Inkling-2-Mini-GGUF                                   Inkling-2-Mini-Q8_0.gguf                                                   27820099264  d57542f8aea5d7639beba5fc4ae7f584754916f63ac5d5a69328c27f652f45da
+inkling-2-mini+pi               thinkingmachines/inkling-2-mini        harness-hub/Inkling-2-Mini-pi-adapted-GGUF                     Inkling-2-Mini-pi-adapted-lora-F16.gguf                                    26752000     cb4e8974357f1014b161a57533e6aca626fcc55a0f4300ef61c08d671bbb78dc

@@ -167,3 +167,44 @@ func TestPausable(t *testing.T) {
 		t.Errorf("after a pause: %q, root %v", stopWord(ctx), root.Err())
 	}
 }
+
+// One evaluation, then twenty servers, then the next (Vlad, 4 December 2026). Retests count as
+// servers, an evaluation that didn't run leaves the gate open, and 0 is the old way: all of them.
+func TestEvalGate(t *testing.T) {
+	g := newEvalGate(20)
+	if g.limit() != 1 {
+		t.Fatalf("a new gate: limit %d, want 1, so the first evaluation goes first", g.limit())
+	}
+	g.ran(0) // nothing was waiting
+	if g.limit() != 1 {
+		t.Fatalf("nothing ran: limit %d, want 1, so the next request goes at once", g.limit())
+	}
+	g.ran(1)
+	for i := 0; i < 19; i++ {
+		g.tested(1)
+		if g.limit() != -1 {
+			t.Fatalf("after %d servers: limit %d, want -1", i+1, g.limit())
+		}
+	}
+	g.tested(1)
+	if g.limit() != 1 {
+		t.Fatalf("after 20 servers: limit %d, want 1", g.limit())
+	}
+	g.ran(1)
+	g.tested(15) // a retest of fifteen
+	g.tested(4)
+	if g.limit() != -1 {
+		t.Fatalf("after a retest of 15 and 4 more: limit %d, want -1", g.limit())
+	}
+	g.tested(1)
+	if g.limit() != 1 {
+		t.Fatalf("after a retest of 15 and 5 more: limit %d, want 1", g.limit())
+	}
+	for _, every := range []int{0, -1} {
+		g := newEvalGate(every)
+		g.ran(3)
+		if g.limit() != 0 {
+			t.Errorf("every %d: limit %d, want 0 (all of them, before each server)", every, g.limit())
+		}
+	}
+}

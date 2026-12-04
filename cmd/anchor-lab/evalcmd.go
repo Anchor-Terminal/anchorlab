@@ -344,12 +344,15 @@ func sortedKeys(m map[string]int) []string {
 	return out
 }
 
-// evalQueued runs the evaluations asked for in the inbox, oldest first, between tests.
-func evalQueued(ctx context.Context, j *journal.Journal, state, sock string, unsafeCells bool, modelURL string, maxTokens int, wait time.Duration, temperature string) {
+// evalQueued runs the evaluations asked for in the inbox, oldest first, between tests: at most
+// limit of them, or all of them when limit is 0. It says how many it ran, an evaluation that
+// started counting whether it ended, failed, was skipped or was found too slow. One a stop or a
+// pause cut short doesn't count: it carries on from its checkpoint after.
+func evalQueued(ctx context.Context, j *journal.Journal, state, sock string, unsafeCells bool, modelURL string, maxTokens int, wait time.Duration, temperature string, limit int) (ran int) {
 	models, files := journal.EvalRequests(state)
 	for i, m := range models {
-		if ctx.Err() != nil {
-			return
+		if ctx.Err() != nil || (limit > 0 && ran >= limit) {
+			return ran
 		}
 		skipQueued(j, state)
 		since := journal.RequestAt(files[i])
@@ -375,6 +378,9 @@ func evalQueued(ctx context.Context, j *journal.Journal, state, sock string, uns
 		s, err := runEval(wctx, state, sock, unsafeCells, modelURL, m, maxTokens, wait, temperature, eval.DefaultRuns, mode, set, force)
 		skipped := wasSkipped(ctx, wctx, err)
 		cancel(nil)
+		if ctx.Err() == nil {
+			ran++
+		}
 		if errors.Is(err, errTooSlow) && ctx.Err() == nil {
 			// written down as too slow (eval.MarkSlow): the request goes and the lab moves on
 			os.Remove(files[i])
@@ -395,7 +401,7 @@ func evalQueued(ctx context.Context, j *journal.Journal, state, sock string, uns
 			// request stays in the inbox, still the oldest, so the next start takes it first and
 			// carries on from the checkpoint.
 			j.Event("", "eval."+stopWord(ctx), map[string]any{"model": m})
-			return
+			return ran
 		}
 		os.Remove(files[i])
 		if err != nil {
@@ -404,7 +410,40 @@ func evalQueued(ctx context.Context, j *journal.Journal, state, sock string, uns
 		}
 		j.Event("", "eval.end", map[string]any{"model": m, "mode": mode, "set": set.Name, "correct": s.Correct, "scored": s.Scored, "pct": s.Pct})
 	}
+	return ran
 }
+
+// evalGate spaces the evaluations out between the explores with the lab's own model: one
+// evaluation, then every servers tested, then the next (Vlad, 4 December 2026: "let's do an eval
+// of a model and then run 20 mcp tests and then another eval and another round of tests"). A queue
+// of evaluations used to run to its end before the next server, which held the explores for two
+// weeks. every 0 or less is the old way: every evaluation waiting, before each server.
+type evalGate struct{ every, since int }
+
+// newEvalGate starts open, so the first evaluation waiting goes before the first server.
+func newEvalGate(every int) *evalGate { return &evalGate{every: every, since: every} }
+
+// limit is how many evaluations may run now, as evalQueued takes it: 0 for every one waiting, 1
+// when one is due, and -1 for none yet.
+func (g *evalGate) limit() int {
+	switch {
+	case g.every <= 0:
+		return 0
+	case g.since >= g.every:
+		return 1
+	}
+	return -1
+}
+
+// ran counts the evaluations evalQueued ran: any at all starts the count of servers again.
+func (g *evalGate) ran(n int) {
+	if n > 0 {
+		g.since = 0
+	}
+}
+
+// tested counts servers tested, in the main round or a retest.
+func (g *evalGate) tested(n int) { g.since += n }
 
 func evalCompare(state string, set eval.Set) error {
 	all, err := eval.LoadSet(state, set)

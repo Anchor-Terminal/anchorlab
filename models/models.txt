@@ -1,6 +1,6 @@
 # The models MODELS.md runs, one file a line: the name the harness asks for, the folder it goes in
 # under the models folder, the Hugging Face repository, the file, its size in bytes and its SHA-256
-# as the Hub gave them on 17 and 18 November 2026 (the OpenCode adapter's on 22 November, Inkling 2 Mini's on 24 November, its pi adapter's on 2 December). fetch.sh downloads and checks against these; a
+# as the Hub gave them on 17 and 18 November 2026 (the OpenCode adapter's on 22 November, Inkling 2 Mini's on 24 November, its pi adapter's on 2 December, Qwen4-35B-A3B's on 4 December). fetch.sh downloads and checks against these; a
 # file the publisher has replaced since fails the check, and its line is updated by hand after a
 # look.
 #
@@ -12,6 +12,7 @@ gemma-4-31b                     google/gemma-4-31b                     google/ge
 gemma-4-26b-a4b                 google/gemma-4-26b-a4b                 google/gemma-4-26B-A4B-it-qat-q4_0-gguf                        gemma-4-26B_q4_0-it.gguf                                                   14439363584  3eca3b8f6d7baf218a7dd6bba5fb59a56ee25fe2d567b6f5f589b4f697eca51d
 glm-4.7-flash                   zai/glm-4.7-flash                      ggml-org/GLM-4.7-Flash-GGUF                                    GLM-4.7-Flash-Q8_0.gguf                                                    31842799232  35ad96a0d4efd05a99045adb13a18c21a5be858726d9c2c5773406cd25909fd3
 qwen3.6-35b-a3b                 qwen/qwen3.6-35b-a3b                   ggml-org/Qwen3.6-35B-A3B-GGUF                                  Qwen3.6-35B-A3B-Q8_0.gguf                                                  36903139616  f189cedbe18dc524dd74014b23431081262bc9fcc57c18fec7a7a25149246570
+qwen4-35b-a3b                   qwen/qwen4-35b-a3b                     ggml-org/Qwen4-35B-A3B-GGUF                                    Qwen4-35B-A3B-Q8_0.gguf                                                    59402710432  346e63634df663c8356105ced2f1df51d477f6327b7e5591fb293fca817d23b0
 gpt-oss-120b                    openai/gpt-oss-120b                    ggml-org/gpt-oss-120b-GGUF                                     gpt-oss-120b-MXFP4.gguf                                                    63387346208  582bd40f6886200101f4c4ed9f25f3fe80cc14c86e9e2b37746cd8904a0c622d
 qwen3.8-flash-next              qwen/qwen3.8-flash-next                ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF                    IQ3_XXS/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf             47039860096  219ea929900dfa9ef091f3aa473fdba6874b65fcb36526d7d851ac9e95856d15
 qwen3.8-flash-next              qwen/qwen3.8-flash-next                ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF                    IQ3_XXS/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf             28800138432  316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113

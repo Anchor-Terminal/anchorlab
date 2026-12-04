@@ -659,6 +659,17 @@ small, they use the standard library only, and they treat everything above as da
   carries on from them. The events say `eval.skipped` or `bench.skipped`, and `lately` says
   skipped. Retests and the explores with the lab's own model aren't skipped: switching the model
   is how those change.
+- **Evaluations take turns with the explores.** Vlad, 4 December 2026, after a queue of evaluations
+  had held the explores since 18 November, so every Lab result on the listings was over two weeks
+  old: "let's do an eval of a model and then run 20 mcp tests and then another eval and another
+  round of tests and so on". The harness runs the oldest evaluation waiting, then tests 20
+  servers with its own model, then the next (`evalGate`, `-evals-every`, 20 by default). A retest
+  counts its servers towards the 20, since it's the same work. An evaluation counts once it has
+  started, whether it ended, failed, was skipped or was found too slow; one that a pause or a stop
+  cut short doesn't, and carries on first after it. When no server is due, the evaluations run
+  one at a time with the targets looked at again between them, so a server that falls due waits
+  for one evaluation at most. Benches still run before the next server, as they're rare and short.
+  `-evals-every 0` is the way it was before.
 - **A model whose questions take over 10 minutes on average isn't tested.** Vlad, the same
   evening: "it's very slow and it failed a few things already so maybe if the task takes more than
   10 min on average we can classify it as not to be tested", "and have a way to force it maybe".

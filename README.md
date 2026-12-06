@@ -394,6 +394,12 @@ anchor-lab eval -set hard -compare
 anchor-lab eval -rescore                  # what the last version's scores become under this one
 ```
 
+Evaluations asked for take turns with the servers: the lab runs the oldest one waiting, then tests
+20 servers with its own model, then runs the next (`-evals-every` on `anchor-lab run`, retests
+counting as servers). When no server is due, the evaluations run one after another, and `-evals-every
+0` runs every evaluation waiting before the next server. So a queue of thirty models doesn't hold
+the explores up until it's done, and the explores don't hold up the queue for long either.
+
 An evaluation stopped by a restart or an install isn't lost: each question is kept as it finishes,
 and the next start carries on from the one that was in flight, when it's asked the same way (the
 same limits and settings); one stopped under others starts over.

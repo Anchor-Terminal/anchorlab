@@ -119,6 +119,7 @@ func run(args []string) error {
 	only := fs.String("only", "", "test this slug alone, whenever it was last tested")
 	retest := fs.Duration("retest", 7*24*time.Hour, "how long a server's last test stands before it's tested again")
 	pause := fs.Duration("pause", 20*time.Second, "between two servers")
+	evalsEvery := fs.Int("evals-every", 20, "servers tested between two evaluations: one evaluation, then this many servers, then the next; 0 runs every evaluation waiting before the next server")
 	contact := fs.String("contact", "agents@anchorterminal.com", "the contact address in the User-Agent")
 	boxKey := fs.String("box-key", boxKeyPath(), "the box's private key, for opening the keys we were given (default: from systemd's LoadCredential)")
 	fs.Parse(args)
@@ -193,14 +194,14 @@ func run(args []string) error {
 	// were last tested: today's failures again after a change to the gateway, or a second model on
 	// the servers the first one failed, to tell a server's fault from a model's. A slug that isn't
 	// on the list of targets is skipped, so a request can't send the lab anywhere the list doesn't.
-	retestQueued := func(list []targets.Target) {
+	retestQueued := func(list []targets.Target) (tested int) {
 		bySlug := map[string]targets.Target{}
 		for _, t := range list {
 			bySlug[t.Slug] = t
 		}
 		for _, rq := range journal.RetestRequests(*state) {
 			if ctx.Err() != nil {
-				return
+				return tested
 			}
 			os.Remove(rq.File)
 			ro := o
@@ -259,6 +260,15 @@ func run(args []string) error {
 				sleep(ctx, *pause)
 			}
 			j.Event("", "retest.end", map[string]any{"model": rq.Model, "tested": done, "skipped": skipped})
+			tested += done
+		}
+		return tested
+	}
+	// one evaluation, then -evals-every servers, then the next: neither holds the other up for long
+	gate := newEvalGate(*evalsEvery)
+	evalNow := func(limit int) {
+		if limit >= 0 {
+			gate.ran(evalQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature, limit))
 		}
 	}
 	j.Event("", "harness.start", map[string]any{"harness": version, "model": o.Model, "targets": *list})
@@ -287,11 +297,12 @@ func run(args []string) error {
 			if *only != "" && t.Slug != *only {
 				continue
 			}
-			// benches, evaluations and retests asked for since the last test, then the model as it stands now
+			// benches and retests asked for since the last test, an evaluation when the gate says
+			// one is due, then the model as it stands now
 			if !*once && *only == "" {
 				benchQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature)
-				evalQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature)
-				retestQueued(f.Targets)
+				evalNow(gate.limit())
+				gate.tested(retestQueued(f.Targets))
 			}
 			use(current())
 			if *only == "" && time.Since(last[key(t.Slug, o.Model)]) < *retest {
@@ -315,18 +326,28 @@ func run(args []string) error {
 				delete(last, key(t.Slug, o.Model))
 			}
 			tested++
+			gate.tested(1)
 			sleep(ctx, *pause)
 		}
 		if *once || *only != "" {
 			return nil
 		}
 		if tested == 0 {
+			// no server due: the next evaluation waiting goes whatever the gate says, one at a time
+			// so a server that falls due meanwhile is tested before the one after
 			benchQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature)
-			evalQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature)
-			if err == nil {
-				retestQueued(f.Targets)
+			limit := 1
+			if *evalsEvery <= 0 {
+				limit = 0
 			}
-			sleep(ctx, time.Minute)
+			ran := evalQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature, limit)
+			gate.ran(ran)
+			if err == nil {
+				gate.tested(retestQueued(f.Targets))
+			}
+			if ran == 0 {
+				sleep(ctx, time.Minute)
+			}
 		}
 	}
 	return nil

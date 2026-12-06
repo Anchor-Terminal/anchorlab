@@ -17,7 +17,7 @@ picks for that machine with llama.cpp, for agents and tool calling.
 | `gemma-4-26b-a4b` | [Gemma 4 26B A4B IT](https://www.anchorterminal.com/tools/gemma-4-26b-a4b-it) | Q4_0 QAT, Google | 14.4 GB | ~58.1 tokens/s |
 | `glm-4.7-flash` | [GLM-4.7-Flash](https://www.anchorterminal.com/tools/glm-4-7-flash) | Q8_0, ggml-org | 31.8 GB | ~52.3 tokens/s |
 | `qwen3.6-35b-a3b` | [Qwen3.6-35B-A3B](https://www.anchorterminal.com/tools/qwen3-6-35b-a3b) | Q8_0, ggml-org | 36.9 GB | ~51.7 tokens/s |
-| `qwen4-35b-a3b` | Qwen4-35B-A3B | Q8_0, ggml-org | 59.4 GB | not estimated yet |
+| `qwen4-35b-a3b` | Qwen4-35B-A3B | Q8_0, ggml-org, 3 files | 49.0 GB | not estimated yet |
 | `gpt-oss-120b` | [gpt-oss-120b](https://www.anchorterminal.com/tools/gpt-oss-120b) | MXFP4, ggml-org | 63.4 GB | ~58.3 tokens/s |
 | `qwen3.8-flash-next` | [Qwen3.8-Flash-Next](https://www.anchorterminal.com/tools/qwen3-8-flash-next) | IQ3_XXS, ISTA-DASLab, 2 files | 75.8 GB | not estimated yet |
 | `nemotron-3-super-120b-a12b` | [Nemotron 3 Super 120B A12B](https://www.anchorterminal.com/tools/nemotron-3-super-120b-a12b) | UD-Q4_K_S, unsloth, 3 files | 79.0 GB | not estimated yet |
@@ -44,7 +44,7 @@ picks for that machine with llama.cpp, for agents and tool calling.
 | `lfm3-1.7b` | [LFM3-1.7B](https://www.anchorterminal.com/tools/lfm3-1-7b) | Q8_0, LiquidAI | 1.8 GB | not estimated yet |
 | `inkling-2-mini` | [Inkling 2 Mini](https://www.anchorterminal.com/tools/inkling-2-mini) | Q8_0, ggml-org | 27.8 GB | not estimated yet |
 
-About 1.11 TB together, 32 models: the calculator's picks for agents and tool calling, and the newer agent models it can't score yet, for the evaluation to (README.md, "The evaluation"). The estimates are the calculator's, for one stream, from the machine's
+About 1.10 TB together, 32 models: the calculator's picks for agents and tool calling, and the newer agent models it can't score yet, for the evaluation to (README.md, "The evaluation"). The estimates are the calculator's, for one stream, from the machine's
 memory bandwidth (256 GB/s) and the gigabytes read for each token. They aren't measurements; the
 bench and the lab's own runs are. The calculator lists Q4_K_M for both Gemma models; Google
 publishes quantisation-aware trained Q4_0 builds, made to be run at 4 bits, and those are what's
@@ -234,9 +234,11 @@ Notes:
   and presence_penalty 1.5, for a preset of your own that turns thinking off.
 - **Qwen4-35B-A3B** (4 December 2026, Apache-2.0) is Qwen3.6-35B-A3B's successor at the same
   size: 3B active of 35B, 256 experts with 8 routed and 1 shared, Gated DeltaNet layers mixed with
-  Qwen's sparse attention, and a 1,048,576-token context. Its GGUF is bigger than Qwen3.6's (59.4 GB
-  at Q8_0 against 36.9 GB) because of 20B of n-gram embeddings, which are looked up a token rather
-  than read whole, so it shouldn't be much slower. It's the same `qwen4exp` architecture as
+  Qwen's sparse attention, and a 1,048,576-token context. Its GGUF is bigger than Qwen3.6's (49.0 GB
+  at Q8_0 in three files, against 36.9 GB) because of 20B of n-gram embeddings, kept at IQ4_NL and
+  looked up a token rather than read whole, so it shouldn't be much slower. ggml-org first put it up
+  as one 59.4 GB file and replaced that with the three on 5 December 2026; the preset names the
+  first and llama.cpp finds the others beside it. It's the same `qwen4exp` architecture as
   Qwen3.8-Flash-Next, but with the sparse attention's indexer, so the box's llama.cpp is pulled and
   built again first (`./deploy.sh -llama`). The card's non-thinking settings are temperature 0.7,
   top_p 0.8 and presence_penalty 1.5. It reads images and video too; the lab loads no `mmproj`, so

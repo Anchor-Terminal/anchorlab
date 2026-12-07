@@ -769,6 +769,21 @@ small, they use the standard library only, and they treat everything above as da
   carried no credentials at all; a key we're given now comes in sealed (below). Reading the public API, not the site's files, means anyone can make the same
   list, and the box can make it itself: it's the internet, which the box can reach, and nothing of
   ours it would need a key for.
+- **The list takes the plain APIs and the index too.** Asked on 7 December 2026 what an idle lab
+  could do, and whether the hard set could take turns with the tests, Vlad: "can we also do in
+  betewen the hard set, that we do only on the top 10 models on the asy set, can we also do http
+  api, the mcp as well?". By then every keyless MCP server among the reviewed listings had been
+  tested twice in two days and the next retests were a week off. So `anchor-lab targets` adds the
+  reviewed HTTP APIs with an OpenAPI document and `auth` none or mixed, then the keyless MCP servers
+  of the site's index (`/api/v1/indexed.json`), after the reviewed MCP servers and never in place of
+  one (`targets.Merge`). Mixed is kept in because the listing says some of it needs no key, and an
+  API that refuses every GET without one is recorded as `auth`, which tells the site that too. The
+  index's servers aren't reviewed, so their runs say which of them work before anyone reads them.
+  The evaluations already take turns with the servers (`-evals-every`), so a long list is what
+  keeps the hard set from running alone.
+- **The admin page can queue the hard set.** The `eval` command takes `set: "hard"`, which queues
+  the same request `anchor-lab eval -set hard` does. Force stays with the normal set, where the
+  slow-model rule is.
 - **Research is filed by model, then company, then tool.** Each run's files go in
   `research/<model>/<company>/<tool>/<run>/`: the company-then-tool order Anchor Terminal's own
   research uses, with the model on top, so one model's work can be compared with another's or

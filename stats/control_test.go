@@ -98,6 +98,18 @@ func TestCommands(t *testing.T) {
 	if w := send(Command{V: CommandVersion, Do: "eval", Model: "../x"}, good, now, site); w.Code == 200 {
 		t.Errorf("eval with a path: took it")
 	}
+	if w := send(Command{V: CommandVersion, Do: "eval", Model: "gemma-4-31b", Set: "hard"}, good, now, site); w.Code != 200 || !strings.Contains(w.Body.String(), "hard set") {
+		t.Errorf("hard set: %d %s", w.Code, w.Body)
+	}
+	if journal.EvalSet(filepath.Join(state, "inbox", "eval-hard-gemma-4-31b.request")) != "hard" {
+		t.Error("the hard set's request isn't in the inbox, or doesn't say hard")
+	}
+	if w := send(Command{V: CommandVersion, Do: "eval", Model: "gemma-4-26b-a4b", Set: "easy"}, good, now, site); w.Code == 200 {
+		t.Error("a set the lab hasn't got: took it")
+	}
+	if w := send(Command{V: CommandVersion, Do: "eval", Model: "gemma-4-26b-a4b", Set: "hard", Force: true}, good, now, site); w.Code == 200 {
+		t.Error("force on the hard set: took it")
+	}
 	if w := send(Command{V: CommandVersion, Do: "retest", Model: "gemma-4-31b", Slugs: []string{"*"}}, good, now, site); w.Code != 200 {
 		t.Errorf("full test: %d %s", w.Code, w.Body)
 	}

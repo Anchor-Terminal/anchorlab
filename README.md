@@ -127,14 +127,24 @@ Building elsewhere and copying the binary over works too.
 ## The list of servers to test
 
 The lab tests the tools Anchor Terminal lists, and takes the list from Anchor Terminal's public
-API, the same `/api/v1/tools.json` anyone can read: every listing whose hosted MCP server answered
-the site's own probe without a key (111 on 17 November 2026). Those list their tools without an
-account; some then want a key to run them, and a key we're given for one is sealed to the box
-(Keys, below).
+API, the same `/api/v1/tools.json` and `/api/v1/indexed.json` anyone can read. In this order:
+
+1. Every reviewed listing whose hosted MCP server answered the site's own probe without a key (111
+   on 17 November 2026, 147 on 7 December).
+2. Every reviewed plain HTTP API with an OpenAPI document and `auth` none or mixed (318 on 7
+   December). Mixed means some of it needs no key, so many of these answer most requests with a
+   401, which the result records as `auth`.
+3. Every MCP server in the site's index, built from public catalogues and not reviewed, whose hosted
+   address answered the probe without a key, leaving out one that duplicates a reviewed listing (511
+   on 7 December).
+
+The MCP servers list their tools without an account; some then want a key to run them, and a key
+we're given for one is sealed to the box (Keys, below).
 
 ```
-./anchor-lab targets > targets.json                   # from https://www.anchorterminal.com/api/v1/tools.json
-./anchor-lab targets -from tools.json > targets.json  # from a copy saved earlier
+./anchor-lab targets > targets.json                   # from https://www.anchorterminal.com/api/v1/tools.json and indexed.json
+./anchor-lab targets -from tools.json -index indexed.json > targets.json  # from copies saved earlier
+./anchor-lab targets -index "" > targets.json         # the reviewed listings only
 ```
 
 It needs nothing but the internet, so it can run on the box itself. `targets.json`:

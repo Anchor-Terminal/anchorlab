@@ -51,6 +51,7 @@ type Command struct {
 	Failed bool         `json:"failed,omitempty"` // retest: every server Model failed or partly failed
 	Hours  int          `json:"hours,omitempty"`  // pause: how long, 1 to 24
 	Force  bool         `json:"force,omitempty"`  // eval: even a model found too slow to test
+	Set    string       `json:"set,omitempty"`    // eval: "hard" for the hard set, empty for the normal one
 }
 
 var commandModel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,95}$`)
@@ -240,6 +241,19 @@ func (sv *Server) do(c Command) (string, error) {
 	case "eval":
 		if !commandModel.MatchString(c.Model) || strings.Contains(c.Model, "..") {
 			return "", errors.New("a model to evaluate")
+		}
+		switch c.Set {
+		case "", "normal":
+		case "hard":
+			if c.Force {
+				return "", errors.New("force is for the normal set")
+			}
+			if err := journal.QueueEvalHard(st, c.Model); err != nil {
+				return "", errors.New("couldn't queue it")
+			}
+			return "queued " + c.Model + " on the hard set", nil
+		default:
+			return "", errors.New("the set: hard, or none for the normal one")
 		}
 		if c.Force {
 			if err := journal.QueueEvalForced(st, c.Model); err != nil {

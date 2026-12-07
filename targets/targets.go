@@ -97,9 +97,15 @@ func Load(path string) (f File, dropped int, err error) {
 // API is where the list comes from by default.
 const API = "https://www.anchorterminal.com/api/v1/tools.json"
 
+// IndexAPI is where the index comes from by default: the MCP servers and APIs the site lists from
+// public catalogues without reviewing them.
+const IndexAPI = "https://www.anchorterminal.com/api/v1/indexed.json"
+
 // FromAPI makes the list from Anchor Terminal's /api/v1/tools.json: every listing whose hosted MCP
-// server the site's probe found answering and listing its tools without a key. Those need no
-// account of ours, so the lab can test them with no credentials at all.
+// server the site's probe found answering and listing its tools without a key, and every plain HTTP
+// API with an OpenAPI document that needs no key for at least some of it (auth none or mixed). The
+// MCP servers need no account of ours, so the lab tests them with no credentials at all. An API
+// marked mixed may answer most requests with a 401, which the result records as auth.
 func FromAPI(r io.Reader, now time.Time) (File, error) {
 	f := File{V: Version, Made: now.UTC()}
 	var api struct {
@@ -107,6 +113,9 @@ func FromAPI(r io.Reader, now time.Time) (File, error) {
 			Slug    string `json:"slug"`
 			Name    string `json:"name"`
 			Company string `json:"company"`
+			Kind    string `json:"kind"`
+			Auth    string `json:"auth"`
+			OpenAPI string `json:"openapi"`
 			Live    struct {
 				MCPTools *probe `json:"mcpTools"`
 			} `json:"live"`
@@ -124,16 +133,87 @@ func FromAPI(r io.Reader, now time.Time) (File, error) {
 		if m == nil {
 			m = l.MCPTools
 		}
-		if m == nil || m.Status != "ok" || m.Keyed {
+		if m != nil && m.Status == "ok" && !m.Keyed {
+			t := Target{Slug: l.Slug, Name: l.Name, URL: m.URL, Company: l.Company}
+			if Check(t) == nil {
+				f.Targets = append(f.Targets, t)
+			}
 			continue
 		}
-		t := Target{Slug: l.Slug, Name: l.Name, URL: m.URL, Company: l.Company}
+		if l.Kind == "http-api" && l.OpenAPI != "" && (l.Auth == "none" || l.Auth == "mixed") {
+			t := Target{Slug: l.Slug, Name: l.Name, Company: l.Company, OpenAPI: l.OpenAPI}
+			if Check(t) == nil {
+				f.Targets = append(f.Targets, t)
+			}
+		}
+	}
+	sort.Slice(f.Targets, func(i, j int) bool { return f.Targets[i].Slug < f.Targets[j].Slug })
+	return f, nil
+}
+
+// FromIndex makes a list from Anchor Terminal's /api/v1/indexed.json: every MCP server in the index
+// whose hosted address the site's probe found answering and listing its tools without a key. The
+// index's listings aren't reviewed, so their results tell the site which of them work before anyone
+// reads them. One that duplicates a reviewed listing (reviewedListing) is left to that listing.
+func FromIndex(r io.Reader, now time.Time) (File, error) {
+	f := File{V: Version, Made: now.UTC()}
+	var ix struct {
+		Listings []struct {
+			Slug            string          `json:"slug"`
+			Name            string          `json:"name"`
+			Kind            string          `json:"kind"`
+			Vendor          string          `json:"vendor"`
+			Endpoint        string          `json:"endpoint"`
+			ReviewedListing json.RawMessage `json:"reviewedListing"` // the reviewed listing it duplicates, when it does
+			MCPTools        *probe          `json:"mcpTools"`
+		} `json:"listings"`
+	}
+	if err := json.NewDecoder(r).Decode(&ix); err != nil {
+		return f, fmt.Errorf("not the API's indexed.json: %w", err)
+	}
+	if len(ix.Listings) == 0 {
+		return f, errors.New("the index listed nothing")
+	}
+	for _, l := range ix.Listings {
+		m := l.MCPTools
+		dup := len(l.ReviewedListing) > 0 && string(l.ReviewedListing) != "null"
+		if l.Kind != "mcp" || dup || m == nil || m.Status != "ok" || m.Keyed {
+			continue
+		}
+		url := m.URL
+		if url == "" {
+			url = l.Endpoint
+		}
+		name := l.Name
+		if len(name) > 120 {
+			name = name[:120]
+		}
+		t := Target{Slug: l.Slug, Name: name, URL: url}
+		if companyOK.MatchString(l.Vendor) {
+			t.Company = l.Vendor
+		}
 		if Check(t) == nil {
 			f.Targets = append(f.Targets, t)
 		}
 	}
 	sort.Slice(f.Targets, func(i, j int) bool { return f.Targets[i].Slug < f.Targets[j].Slug })
 	return f, nil
+}
+
+// Merge puts b's targets after a's, leaving out any slug a already has, so a reviewed listing keeps
+// its place and its address when the index names the same server.
+func Merge(a, b File) File {
+	seen := map[string]bool{}
+	for _, t := range a.Targets {
+		seen[t.Slug] = true
+	}
+	for _, t := range b.Targets {
+		if !seen[t.Slug] {
+			seen[t.Slug] = true
+			a.Targets = append(a.Targets, t)
+		}
+	}
+	return a
 }
 
 // probe is what the site's probe found at a listing's hosted MCP server.

@@ -726,38 +726,38 @@ func syncCmd(args []string) error {
 func targetsCmd(args []string) error {
 	fs := flag.NewFlagSet("targets", flag.ExitOnError)
 	from := fs.String("from", targets.API, "Anchor Terminal's tools.json: its address, or a file saved from it")
+	index := fs.String("index", targets.IndexAPI, "Anchor Terminal's indexed.json, whose keyless MCP servers go after the reviewed listings: its address, a file saved from it, or empty for none")
 	inbox := fs.String("inbox", "", "write the list to <state>/inbox/targets.json, such as /var/lib/anchor-lab, instead of printing it")
 	fs.Parse(args)
-	var r io.Reader
-	if strings.HasPrefix(*from, "https://") || strings.HasPrefix(*from, "http://") {
-		cl := &http.Client{Timeout: 3 * time.Minute}
-		req, err := http.NewRequest("GET", *from, nil)
-		if err != nil {
-			return err
-		}
-		req.Header.Set("User-Agent", "anchor-lab/"+version+" (+https://github.com/Anchor-Terminal/anchorlab)")
-		resp, err := cl.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("%s answered HTTP %d", *from, resp.StatusCode)
-		}
-		r = io.LimitReader(resp.Body, 512<<20)
-	} else {
-		fh, err := os.Open(*from)
-		if err != nil {
-			return err
-		}
-		defer fh.Close()
-		r = fh
-	}
-	f, err := targets.FromAPI(r, time.Now())
+	r, done, err := openSource(*from)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "%d targets\n", len(f.Targets))
+	f, err := targets.FromAPI(r, time.Now())
+	done()
+	if err != nil {
+		return err
+	}
+	reviewed := len(f.Targets)
+	if *index != "" {
+		r, done, err := openSource(*index)
+		if err != nil {
+			return err
+		}
+		ix, err := targets.FromIndex(r, time.Now())
+		done()
+		if err != nil {
+			return err
+		}
+		f = targets.Merge(f, ix)
+	}
+	apis := 0
+	for _, t := range f.Targets {
+		if t.OpenAPI != "" {
+			apis++
+		}
+	}
+	fmt.Fprintf(os.Stderr, "%d targets: %d from the reviewed listings (%d of them HTTP APIs), %d from the index\n", len(f.Targets), reviewed, apis, len(f.Targets)-reviewed)
 	if *inbox != "" {
 		b, err := json.MarshalIndent(f, "", " ")
 		if err != nil {
@@ -772,6 +772,33 @@ func targetsCmd(args []string) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", " ")
 	return enc.Encode(f)
+}
+
+// openSource opens one of the site's lists: an https address, fetched with the lab's User-Agent, or
+// a file saved from it. done closes it.
+func openSource(from string) (io.Reader, func(), error) {
+	if strings.HasPrefix(from, "https://") || strings.HasPrefix(from, "http://") {
+		cl := &http.Client{Timeout: 3 * time.Minute}
+		req, err := http.NewRequest("GET", from, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		req.Header.Set("User-Agent", "anchor-lab/"+version+" (+https://github.com/Anchor-Terminal/anchorlab)")
+		resp, err := cl.Do(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return nil, nil, fmt.Errorf("%s answered HTTP %d", from, resp.StatusCode)
+		}
+		return io.LimitReader(resp.Body, 512<<20), func() { resp.Body.Close() }, nil
+	}
+	fh, err := os.Open(from)
+	if err != nil {
+		return nil, nil, err
+	}
+	return fh, func() { fh.Close() }, nil
 }
 
 // statsCmd serves the lab's numbers to the site's server: GET /v1/stats, to the addresses in

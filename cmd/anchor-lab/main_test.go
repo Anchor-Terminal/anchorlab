@@ -76,7 +76,11 @@ func TestTargetsFromAPI(t *testing.T) {
 		{"slug":"an-api","name":"API","company":"api.example","live":{}},
 		{"slug":"plain-http","name":"Plain","company":"plain.example","live":{"mcpTools":{"url":"http://mcp.plain.example/mcp","status":"ok"}}},
 		{"slug":"bad-company","name":"Bad","company":"../../etc","live":{"mcpTools":{"url":"https://mcp.bad.example/mcp","status":"ok"}}},
-		{"slug":"exa-mcp","name":"Exa","company":"exa.ai","live":{"mcpTools":{"url":"https://mcp.exa.ai/mcp","status":"ok"}}}]}`
+		{"slug":"exa-mcp","name":"Exa","company":"exa.ai","live":{"mcpTools":{"url":"https://mcp.exa.ai/mcp","status":"ok"}}},
+		{"slug":"open-api","name":"Open","company":"open.example","kind":"http-api","auth":"none","openapi":"https://open.example/openapi.json","live":{}},
+		{"slug":"mixed-api","name":"Mixed","company":"mixed.example","kind":"http-api","auth":"mixed","openapi":"https://mixed.example/openapi.yaml","live":{}},
+		{"slug":"keyed-api","name":"Keyed API","company":"keyedapi.example","kind":"http-api","auth":"api-key","openapi":"https://keyedapi.example/openapi.json","live":{}},
+		{"slug":"plain-api","name":"Plain API","company":"plainapi.example","kind":"http-api","auth":"none","openapi":"http://plainapi.example/openapi.json","live":{}}]}`
 	f, err := targets.FromAPI(strings.NewReader(api), time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +89,7 @@ func TestTargetsFromAPI(t *testing.T) {
 	for _, x := range f.Targets {
 		got = append(got, x.Slug+"@"+x.Company)
 	}
-	if strings.Join(got, " ") != "anchor-terminal@anchorterminal.com exa-mcp@exa.ai" {
+	if strings.Join(got, " ") != "anchor-terminal@anchorterminal.com exa-mcp@exa.ai mixed-api@mixed.example open-api@open.example" {
 		t.Errorf("targets: %v", got)
 	}
 	if _, err := targets.FromAPI(strings.NewReader(`<html>`), time.Now()); err == nil {
@@ -98,11 +102,13 @@ func TestTargetsFromAPI(t *testing.T) {
 	old := os.Stdout
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	err = targetsCmd([]string{"-from", p})
+	ix := filepath.Join(dir, "indexed.json")
+	os.WriteFile(ix, []byte(`{"listings":[{"slug":"perfume","name":"Perfume Finder","kind":"mcp","vendor":"10ml.com","endpoint":"https://mcp.10ml.com/mcp","mcpTools":{"status":"ok"}}]}`), 0o644)
+	err = targetsCmd([]string{"-from", p, "-index", ix})
 	w.Close()
 	os.Stdout = old
 	out.ReadFrom(r)
-	if err != nil || !strings.Contains(out.String(), `"company": "exa.ai"`) {
+	if err != nil || !strings.Contains(out.String(), `"company": "exa.ai"`) || !strings.Contains(out.String(), `"company": "10ml.com"`) {
 		t.Errorf("anchor-lab targets -from a file: %v\n%s", err, out.String())
 	}
 }
@@ -206,5 +212,38 @@ func TestEvalGate(t *testing.T) {
 		if g.limit() != 0 {
 			t.Errorf("every %d: limit %d, want 0 (all of them, before each server)", every, g.limit())
 		}
+	}
+}
+
+// The index adds its keyless MCP servers after the reviewed listings: one that duplicates a
+// reviewed listing, needs a key, isn't answering or isn't https stays out, and a slug the reviewed
+// list already has keeps the reviewed address.
+func TestTargetsFromIndex(t *testing.T) {
+	ix := `{"count":6,"listings":[
+		{"slug":"perfume","name":"Perfume Finder","kind":"mcp","vendor":"10ml.com","endpoint":"https://mcp.10ml.com/mcp","mcpTools":{"status":"ok","count":15}},
+		{"slug":"dup","name":"Dup","kind":"mcp","vendor":"dup.example","reviewedListing":{"slug":"dup-reviewed","name":"Dup"},"mcpTools":{"url":"https://mcp.dup.example/mcp","status":"ok"}},
+		{"slug":"needs-key","name":"Key","kind":"mcp","vendor":"key.example","endpoint":"https://mcp.key.example/mcp","mcpTools":{"status":"auth"}},
+		{"slug":"plain","name":"Plain","kind":"mcp","vendor":"plain.example","endpoint":"http://mcp.plain.example/mcp","mcpTools":{"status":"ok"}},
+		{"slug":"exa-mcp","name":"Exa again","kind":"mcp","vendor":"exa.ai","endpoint":"https://other.exa.ai/mcp","mcpTools":{"status":"ok"}},
+		{"slug":"odd-vendor","name":"Odd","kind":"mcp","vendor":"Some Person","endpoint":"https://mcp.odd.example/mcp","mcpTools":{"status":"ok"}},
+		{"slug":"an-api","name":"An API","kind":"http-api","vendor":"api.example","endpoint":"https://api.example/","mcpTools":{"status":"ok"}}]}`
+	got, err := targets.FromIndex(strings.NewReader(ix), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, x := range got.Targets {
+		names = append(names, x.Slug+"@"+x.Company+"@"+x.URL)
+	}
+	if strings.Join(names, " ") != "exa-mcp@exa.ai@https://other.exa.ai/mcp odd-vendor@@https://mcp.odd.example/mcp perfume@10ml.com@https://mcp.10ml.com/mcp" {
+		t.Errorf("index targets: %v", names)
+	}
+	reviewed := targets.File{V: targets.Version, Targets: []targets.Target{{Slug: "exa-mcp", Name: "Exa", URL: "https://mcp.exa.ai/mcp", Company: "exa.ai"}}}
+	all := targets.Merge(reviewed, got)
+	if len(all.Targets) != 3 || all.Targets[0].URL != "https://mcp.exa.ai/mcp" {
+		t.Errorf("merged: %+v", all.Targets)
+	}
+	if _, err := targets.FromIndex(strings.NewReader(`{"listings":[]}`), time.Now()); err == nil {
+		t.Error("took an empty index")
 	}
 }

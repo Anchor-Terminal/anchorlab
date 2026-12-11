@@ -274,6 +274,7 @@ keeps none of it.
 
 `GET /v1/evals`, signed the same way, answers with each model's latest evaluation score
 (`anchor-lab-evals/1`, `stats/evals.go`): numbers, the model's name and the set's own task ids.
+`GET /v1/evals/hard` answers the same way with the hard set's scores.
 
 ## The admin page's numbers
 
@@ -508,7 +509,8 @@ hardest:
   four numbers, and a count by company over 45 listings.
 
 It never makes a Lab score. Its scores go to `eval-hard.ndjson`, its checkpoints to their own
-folder, `/v1/evals` doesn't serve them and the site doesn't rank them. `-check`, `-compare`,
+folder, `/v1/evals/hard` serves them apart from `/v1/evals`, and the site shows them in the admin page's
+Lab tab without ranking them. `-check`, `-compare`,
 `-flips`, `-questions`, `-snapshot` and `-grade` all take `-set hard`. It runs in either mode, three
 passes, and has no sample. Working out its right answers takes about 500 fetches of our own site
 (`-check` runs in under a minute), since several answers need every listing of a kind read.

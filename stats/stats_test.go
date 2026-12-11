@@ -170,6 +170,21 @@ func TestServer(t *testing.T) {
 	if w := ask("192.168.1.101:5000", "GET", "/v1/evals"); w.Code != http.StatusForbidden {
 		t.Errorf("evals, anyone else: %d", w.Code)
 	}
+	// the hard set's scores on their own path, and never in the normal set's answer
+	hs := eval.Score{V: eval.HardVersion, Model: "fable-hard-test", Runs: 3, Tasks: len(eval.HardTasks), Scored: 60, Correct: 51, Pct: 85, Ended: time.Now()}
+	if err := eval.Save(c.State, hs); err != nil {
+		t.Fatal(err)
+	}
+	if w := ask("192.168.1.100:5000", "GET", "/v1/evals/hard"); w.Code != 200 || !strings.Contains(w.Body.String(), `"set":"`+eval.HardVersion+`"`) ||
+		!strings.Contains(w.Body.String(), `"model":"fable-hard-test"`) || strings.Contains(w.Body.String(), "qwen3.8-27b") {
+		t.Errorf("hard evals: %d %s", w.Code, w.Body)
+	}
+	if w := ask("192.168.1.100:5000", "GET", "/v1/evals"); strings.Contains(w.Body.String(), "fable-hard-test") {
+		t.Errorf("a hard score in the normal set's answer: %s", w.Body)
+	}
+	if w := ask("192.168.1.101:5000", "GET", "/v1/evals/hard"); w.Code != http.StatusForbidden {
+		t.Errorf("hard evals, anyone else: %d", w.Code)
+	}
 	if w := ask("192.168.1.100:5000", "GET", "/"); w.Code != 404 {
 		t.Errorf("another path: %d", w.Code)
 	}

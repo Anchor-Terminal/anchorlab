@@ -1,0 +1,50 @@
+# llama.cpp's server for the judge: the one small model that says whether a picture the site was
+# sent may go on a public page (MODELS.md, "The judge"; DESIGN.md, "The lab judges a picture for the
+# site"). It is a second server, apart from llama-server.service, on the processor and not the GPU:
+# the lab's own server keeps one model loaded and unloads it for the next, so a picture judged there
+# would throw out the model an evaluation is in the middle of using.
+#
+# It listens on this machine only, where the stats service asks it, reads its two files and nothing
+# else of ours, and reaches no network. The pictures it is shown are strangers' pictures, re-encoded
+# by the site: nothing here trusts them.
+# Installed by models/install.sh, once the model is downloaded (models/fetch.sh shieldstral-1.0-3b).
+[Unit]
+Description=llama.cpp server for the lab's judge of pictures
+After=network.target
+
+[Service]
+User=llama
+Group=llama
+ExecStart=/usr/local/bin/llama-server -m @MODELS@/mistral/shieldstral-1.0-3b/Shieldstral-1.0-3B-Q8_0.gguf --mmproj @MODELS@/mistral/shieldstral-1.0-3b/mmproj-F16.gguf --alias shieldstral-1.0-3b -ngl 0 --device none --no-mmproj-offload -c 8192 -np 1 -t 8 --host 127.0.0.1 --port 8081 --no-webui
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=@MODELS@
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077
+MemoryMax=12G
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

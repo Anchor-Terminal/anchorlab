@@ -71,3 +71,10 @@ qwen3.8-27b+opencode            qwen/qwen3.8-27b                       ggml-org/
 qwen3.8-27b+opencode            qwen/qwen3.8-27b                       harness-hub/Qwen3.8-27B-opencode-adapted-GGUF                  Qwen3.8-27B-opencode-lora-F16.gguf                                         318802400    46bfab85a002fdc4366895c88e50d6f692b176fecabe1a3cced37b44a89815b3
 inkling-2-mini+pi               thinkingmachines/inkling-2-mini        ggml-org/Inkling-2-Mini-GGUF                                   Inkling-2-Mini-Q8_0.gguf                                                   27820099264  d57542f8aea5d7639beba5fc4ae7f584754916f63ac5d5a69328c27f652f45da
 inkling-2-mini+pi               thinkingmachines/inkling-2-mini        harness-hub/Inkling-2-Mini-pi-adapted-GGUF                     Inkling-2-Mini-pi-adapted-lora-F16.gguf                                    26752000     cb4e8974357f1014b161a57533e6aca626fcc55a0f4300ef61c08d671bbb78dc
+
+# The judge: the one model that isn't the router's (MODELS.md, "The judge"). It runs in a server of
+# its own, on the processor, and says yes or no to a picture the site was sent. Its publisher,
+# Mistral, releases safetensors and no GGUF; this is noctrex's conversion, as the Hub gave it on
+# 11 December 2026, with the vision part the model needs to see a picture.
+shieldstral-1.0-3b              mistral/shieldstral-1.0-3b             noctrex/Shieldstral-1.0-3B-GGUF                                Shieldstral-1.0-3B-Q8_0.gguf                                      3651679008   35b755bed2d473fb3d88f7d1d7b83203bd9f0c1b8bff42624e6fd9231d89d3c4
+shieldstral-1.0-3b              mistral/shieldstral-1.0-3b             noctrex/Shieldstral-1.0-3B-GGUF                                mmproj-F16.gguf                                                   840297024    765ad52bfeec11a8f58d81ef2738a8a72184770666d990505d69276e788858e1

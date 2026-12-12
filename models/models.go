@@ -28,6 +28,10 @@ func Sizes() map[string]int64 {
 	return out
 }
 
+// Judge is the one model in models.txt that the router doesn't serve, so it has no preset: the
+// judge of pictures, which runs in a server of its own (systemd/llama-judge.service).
+const Judge = "shieldstral-1.0-3b"
+
 //go:embed presets.ini
 var presets string
 

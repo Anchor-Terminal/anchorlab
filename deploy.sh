@@ -16,11 +16,11 @@
 #   2. ./build.sh: vet, the short tests and the binary, with the private bench set when
 #      private/settings.env names one
 #   3. with -llama: llama.cpp pulled and built in its checkout
-#   4. the model the lab uses: any of its files that's missing downloaded and checked
-#      (models/fetch.sh current)
+#   4. the model the lab uses, and the judge's: any of their files that's missing downloaded and
+#      checked (models/fetch.sh current, and shieldstral-1.0-3b)
 #   5. the lab paused, so what's in progress stops at a point it goes on from
-#   6. sudo bash models/install.sh: the presets and the unit, and llama-server restarted only if
-#      they changed
+#   6. sudo bash models/install.sh: the presets and the units, with llama-server and the judge's
+#      server each restarted only if something of its own changed
 #   7. sudo bash install.sh: the binary and the units, and the harness restarted
 #   8. the list of servers to test, fresh from Anchor Terminal's public API
 #   9. the pause lifted: an evaluation goes on from its checkpoint, a retest with the servers it
@@ -168,6 +168,14 @@ main() {
         :
     else
         note "it didn't download and check (above), and the rest goes on: the lab can't use it until it does"
+    fi
+    # and the judge's model, which the site asks about pictures (MODELS.md, "The judge"): two
+    # files, passed over in a moment once they're here and checked
+    say "the judge's model"
+    if asgroup models/fetch.sh shieldstral-1.0-3b || { [ $? = 2 ] && models/fetch.sh shieldstral-1.0-3b; }; then
+        :
+    else
+        note "it didn't download and check (above), and the rest goes on: the judge isn't set up until it does"
     fi
 
     # 5. the pause: what's in progress stops where it can go on from, before anything restarts

@@ -695,11 +695,16 @@ type Server struct {
 	Fresh  time.Duration
 	// Secret signs the site's commands (control.go); shorter than 32 bytes, commands are off
 	Secret []byte
+	// Judge asks the judge's model about a picture (judge.go); nil, and /v1/judge isn't there
+	Judge *Judging
 
 	mu      sync.Mutex
 	last    []byte
 	at      time.Time
 	replays seen
+
+	judgeOnce sync.Once
+	judging   chan struct{}
 }
 
 // boxFingerprint is the fingerprint of the box's public key, "" when install.sh hasn't made it.
@@ -736,6 +741,10 @@ func (sv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sv.command(w, r)
+		return
+	}
+	if r.URL.Path == "/v1/judge" {
+		sv.judge(w, r)
 		return
 	}
 	if r.Method != http.MethodGet {

@@ -75,6 +75,7 @@ person to read.
 | The lab box | `anchor-lab cell`, one for each program (`anchor-lab-cell@.service`, started by the socket) | a user made for that run, no network |
 | The lab box | `anchor-lab sync`, when the collecting server asks over SSH | `labsync`, by SSH key, this one command |
 | The lab box | `anchor-lab stats`, numbers for an admin page (`anchor-lab-stats.service`) | a user made each start, read-only |
+| The lab box | `llama-server` with the judge's model (`llama-judge.service`), asked by the stats service about a picture | `llama`, this machine only, no GPU |
 | Anywhere | `build.sh`; `anchor-lab targets`, the list of servers to test, from Anchor Terminal's public API | anyone |
 
 The box needs Debian or another systemd distribution, Go (the cells compile the programs with it),
@@ -93,8 +94,8 @@ git clone https://github.com/Anchor-Terminal/anchorlab && cd anchorlab   # the f
 ```
 
 It asks for your password once, for sudo, and then runs to the end with nothing to answer: it
-pulls, builds and runs the short tests, downloads the model the lab uses if any of its files is
-missing, pauses the lab, installs the model server's presets and the lab (`models/install.sh`,
+pulls, builds and runs the short tests, downloads the model the lab uses and the judge's if any of
+their files is missing, pauses the lab, installs the model server's presets and the lab (`models/install.sh`,
 `install.sh`, the only two things it runs as root), takes a fresh list of servers to test from
 Anchor Terminal, and lifts the pause. The lab then carries on where it was: an evaluation from its
 checkpoint, a retest with the servers it hadn't reached, a bench from its start. llama-server is
@@ -274,6 +275,46 @@ keeps none of it.
 
 `GET /v1/evals`, signed the same way, answers with each model's latest evaluation score
 (`anchor-lab-evals/1`, `stats/evals.go`): numbers, the model's name and the set's own task ids.
+
+## The judge
+
+The site asks the box one more thing: may a picture a person uploaded go on a public page? `POST
+/v1/judge` on the stats service takes the picture (a PNG or JPEG the site has already re-encoded,
+up to 512 KB and 1,024 pixels a side, in base64), the name of a policy and the site's own id for
+the upload. It's signed with the command secret the way a command is, with a first line of its own
+(`anchor-lab-judge/1`), so a command can't be replayed as a picture or a picture as a command. The
+answer is signed like every answer the box gives:
+
+```
+{"v":"anchor-lab-verdict/1","id":"u-7f3a","policy":"logo/1","ok":false,"flags":["contact"],
+ "scores":{"code":0.04,"contact":0.98,"dangerous":0,"hate":0,"instructions":0.01,"sexual":0,"violence":0},
+ "model":"shieldstral-1.0-3b","ms":9400}
+```
+
+A policy is a short fixed list of yes-or-no questions (`judge.Policies`; `logo/1` has seven: sexual,
+violence, hate, dangerous, a QR code or barcode, contact details, and words addressed to an AI).
+Each is put to
+Shieldstral 1.0 3B, a safety classifier in a model server of its own on the box
+(`llama-judge.service`; MODELS.md, "The judge"), which answers with one token. Only the weight it
+put on yes and on no is read, so nothing a model wrote is in a verdict: `ok` is true when every
+answer was no, `flags` are the questions answered yes by their fixed names, and `scores` are the
+weights. The picture is in memory for the length of the request. It's never written to a disk on
+the box, and no log line carries it or what's in it: the log has the site's id and the verdict.
+
+One picture is judged at a time. A second one waits up to 20 seconds for the first and is then
+told to come back (HTTP 503), and so is a picture the model didn't answer about. The site keeps
+such an upload waiting: silence is never a yes. `GET /v1/judge` says whether the judge is up, and
+its policies.
+
+```
+anchor-lab judge -scores logo.png     # on the box, by hand: the same judgement, printed
+```
+
+`ANCHOR_LAB_JUDGE` in `/etc/anchor-lab/env` is the judge's model server: `http://127.0.0.1:8081`
+when it's left out, and `off` turns the route off. Like the lab's own model it has to be this
+machine. `./deploy.sh` sets it up on the box: it downloads the model's two files when they're
+missing (4.5 GB, once) and starts its server. By hand: `models/fetch.sh shieldstral-1.0-3b`, then
+`sudo bash models/install.sh` and `sudo bash install.sh`.
 
 ## The admin page's numbers
 

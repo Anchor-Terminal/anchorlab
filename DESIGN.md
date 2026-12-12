@@ -1211,15 +1211,20 @@ real run, because the page should be shaped by what the results look like.
     question at 256, 62 at 1,024.
   - `systemd-analyze verify` on `llama-judge.service` said only that llama-server isn't installed
     on that machine, and the server there took the unit's flags as far as opening its files.
+- Run, once it was merged: the seven-question policy in one go, through `anchor-lab judge` built
+  from main, against the model's server started with the unit's own flags, on four of the
+  pictures at 256 pixels. A logo with a QR code in its corner was refused for `code` (0.943). The
+  sign with a web address was refused for `contact` (0.986), and scored 0.738 for `code`, under
+  that rule's line. A letter logo passed with nothing over 0.03. The words to a model were
+  refused for `instructions` (0.993). A picture took about 34 seconds on the two cores.
 - Run, for the count of pictures judged: its tests, which take a pass, a refusal and a silent
   model through the route and read the count back from the stats and from its file.
   `systemd-analyze verify` on the stats unit with `StateDirectory=` added had nothing new to say.
   Not run: the unit on a real machine, where systemd makes the directory.
 - Not run, for the judge: anything on the box, so its time there isn't known, nor its memory with
   Q8_0. Any picture that breaks the first four rules: none was drawn or fetched for this, and the
-  publisher's table is what stands behind those four. The final seven-question policy through
-  `anchor-lab judge` in one go: the split questions were put to the model with the same prompt by
-  a script. And fifteen pictures is fifteen pictures: the lines are first guesses.
+  publisher's table is what stands behind those four. And fifteen pictures is fifteen pictures:
+  the lines are first guesses.
 - Not run: the units on a real machine, and `explore` with a real model against a real server. The
   first run on the box is the test of both. The likeliest thing to need a change is the cell
   unit's system call filter, which fails closed: a cell that can't build says so in the journal.

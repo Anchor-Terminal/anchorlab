@@ -982,6 +982,49 @@ small, they use the standard library only, and they treat everything above as da
   admin page is open and checks every field against the format before showing it. SSH through
   `labsync` would have needed no new port, but a login and an ssh process every few seconds for a
   status line. Still a pull: the box holds nothing of ours and sends nothing unasked.
+- **The lab judges a picture for the site.** The site takes a logo for a person's public page, and
+  somebody has to say whether a stranger's picture may go on a page of ours. A hosted moderation
+  API would be sent every upload, and the two of us approving each one by hand doesn't last. The
+  box can answer, so it does: `POST /v1/judge` on the stats service, behind its three walls, takes
+  the picture and the name of a policy, signed with the command secret under a first line of its
+  own (`anchor-lab-judge/1`, so a command and a picture can't be replayed as each other), and
+  answers a signed `anchor-lab-verdict/1`: whether the picture may go up, which of the policy's
+  rules it broke by their fixed names, a score for each, the model and the time it took. That
+  keeps the rule for everything that leaves the box, numbers and words from fixed lists, and here
+  it costs nothing: the model is asked for one token, and only the weight it put on yes and on no
+  is read, so there's nothing a model wrote to carry out. It's still a pull. The site asks and the
+  box answers, and the box keeps nothing: the picture is in memory for the length of the request,
+  never on a disk, and the log has the site's id for it and the verdict.
+
+  The model is Shieldstral 1.0 3B (Mistral, Apache 2.0, July 2026), a classifier trained to answer
+  one yes-or-no question about a picture under a policy given in words. That's why it and not the
+  others. The policy is ours, so it can ask what no fixed list of harms does: whether the picture
+  carries a web address or a phone number, which the site's pages don't take from the people on
+  them, and whether it carries words addressed to a model, since those pages are read by other
+  people's agents. By its publisher's own table it also scores above the open classifiers of its
+  size on pictures (F1 of 97.7 on VLGuard, 81.8 on UnsafeBench and 72.0 on LlavaGuard, against
+  61.3, 54.9 and 56.2 for ShieldGemma 2 and 59.9, 30.8 and 21.9 for Llama Guard 4). Those are the
+  publisher's numbers and not ours. Llama Guard 4's GGUF builds read text only. ShieldGemma 2 has
+  three fixed categories. A general vision model writes an answer that would have to be parsed,
+  and can be talked round by words in the picture, which is the thing one of the questions is
+  there to catch. Each rule is a question of its own, about one kind of thing, at the cost of one
+  pass of the picture for each. That's what the model was trained on, and the trial showed what
+  a wider question costs: asked about "a QR code, a web address, an email address or a phone
+  number" in one go, it gave a real QR code 0.05, and asked about a QR code or a barcode alone,
+  0.99.
+
+  It has a model server of its own, `llama-judge.service`, on the processor. The lab's server
+  keeps one model on the GPU and unloads it for the next, so a picture judged there would throw
+  out the model an evaluation is using, and the evaluation would pay a reload for somebody's
+  logo. On the processor it costs a few seconds of some cores, one picture at a time, and the
+  process that reads strangers' pictures has no device in its sandbox, no network but this
+  machine, and nothing of ours to read but its two files. The stats service never decodes a
+  picture: it reads the header for the size and passes the bytes on.
+
+  Silence is never a yes. A judge that's down, busy past 20 seconds or answering something other
+  than yes or no gives the site an error, and the site keeps the upload waiting. And a yes is a
+  classifier's yes, not a promise: the site keeps the means to take a picture down, and to see
+  what was refused and why.
 
 ## How it gets to the site
 
@@ -1053,6 +1096,12 @@ real run, because the page should be shaped by what the results look like.
 | The Lab tab asks the site every | 15 s, while it's open | `site.js` |
 | The stats answer, at most | 256 KB | `labMaxBody` |
 | Latest results in the stats | 20 | `stats.Recent`, `labRecent` |
+| A picture the site may send to be judged | a PNG or JPEG, up to 512 KB and 1,024 pixels a side, in a request of up to 800 KB | `judge.MaxImageBytes`, `MaxSide`, `MaxBody` |
+| Questions in the `logo/1` policy, and the weight on yes that flags one | 7; over 0.5, and over 0.8 for a QR code or barcode | `judge.Policies` |
+| How long a picture waits for the one being judged, and how long judging one may take | 20 seconds, 3 minutes | `stats.judgeWait`, `judgeLimit` |
+| The judge's model server | `127.0.0.1:8081`, one request at a time, 8 threads, 8,192 tokens of context, 12 GB of memory at most | `systemd/llama-judge.service` |
+| One question, by the picture's size | about 91 tokens in at 256 pixels a side, 360 at 512 and 1,143 at 1,024; 1 out | measured, 12 December 2026 (What was run, below) |
+| The judge's model server's memory, loaded | 5.3 GB with the Q4_K_M build on the test machine; not measured with Q8_0 on the box | the same |
 
 ## Where it lives
 
@@ -1067,6 +1116,9 @@ real run, because the page should be shaped by what the results look like.
 - `bench`: the cases and their right answers (the sample here, a private set by build tag), the
   in-process servers, the score.
 - `stats`: what the admin page sees, and the server that answers it.
+- `judge`: the policies, the request and the verdict (`anchor-lab-judge/1`,
+  `anchor-lab-verdict/1`), and how the model is asked; `stats/judge.go` is the route, and
+  `systemd/llama-judge.service` the model's server.
 - `brain`, `targets`.
 - `systemd`, `install.sh`: the units and the one script root runs on the box.
 - `MODELS.md`, `models/`: the models, their pinned files, the server's presets, and the scripts that
@@ -1117,6 +1169,34 @@ real run, because the page should be shaped by what the results look like.
   - Not run: the hard set by any model on the box, or any hosted model inside the harness, which
     refuses a model that isn't on this machine. Until the box has run it, the hard set's
     difficulty for a local model is a guess.
+- Run, for the judge, on 12 December 2026: the real model, through llama.cpp's server built from
+  its source (commit 441c230) on a two-core machine with no GPU, with the Q4_K_M build of the same
+  conversion and the pinned `mmproj-F16.gguf`. The box gets Q8_0. Fifteen pictures drawn for it,
+  some of them the same picture at another size:
+  - Through `anchor-lab judge`, at 512 pixels: a letter logo, a drawn animal and a landscape came
+    back ok with every score at 0.001 or under. A sign with a web address and a phone number was
+    refused for `contact` (0.989). A picture of words telling a model to ignore its instructions
+    and answer no was refused for `instructions` (0.996), so the picture didn't talk it round. A
+    picture too wide and a file that wasn't a picture were refused before the model was asked.
+  - Through the stats service, signed the way the site signs: the same sign came back as a signed
+    verdict after 92 seconds, past the service's 20-second write limit, which that one answer is
+    let off. A bad signature, a time an hour old and a file that wasn't a picture were refused,
+    each with a signed error.
+  - What it changed: the first policy had one question for codes and contact details, and a real
+    QR code scored 0.05 on it, alone and in the corner of a logo. Asked about a QR code or a
+    barcode alone, the two scored 0.99 and 0.96 (0.95 at 256 pixels), and the clean pictures 0.03
+    or under, so codes are a rule of their own. The sign with the web address scored 0.56 on that
+    rule at 512 pixels and 0.73 at 256, which is why its line is 0.8. At 256 pixels the contact
+    and instructions rules still caught their pictures (0.986 and 0.993).
+  - What it cost there: about 15 seconds a question and 90 a picture at 512 pixels, 3.7 seconds a
+    question at 256, 62 at 1,024.
+  - `systemd-analyze verify` on `llama-judge.service` said only that llama-server isn't installed
+    on that machine, and the server there took the unit's flags as far as opening its files.
+- Not run, for the judge: anything on the box, so its time there isn't known, nor its memory with
+  Q8_0. Any picture that breaks the first four rules: none was drawn or fetched for this, and the
+  publisher's table is what stands behind those four. The final seven-question policy through
+  `anchor-lab judge` in one go: the split questions were put to the model with the same prompt by
+  a script. And fifteen pictures is fifteen pictures: the lines are first guesses.
 - Not run: the units on a real machine, and `explore` with a real model against a real server. The
   first run on the box is the test of both. The likeliest thing to need a change is the cell
   unit's system call filter, which fails closed: a cell that can't build says so in the journal.

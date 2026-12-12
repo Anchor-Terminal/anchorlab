@@ -7,6 +7,7 @@
 //	anchor-lab cell      one cell: build and run one program from standard input (systemd starts it)
 //	anchor-lab sync      what the site's server may ask over SSH: "export N" or "targets"
 //	anchor-lab stats     numbers about the lab over HTTP, for the site's admin page and nobody else
+//	anchor-lab judge     ask the judge about a picture, from a terminal on the box
 //	anchor-lab status    the lab from a terminal: on the box, or -from the box's stats
 //	anchor-lab model     which model the lab uses; `model use <name>` switches it
 //	anchor-lab pause     stop the lab for a while (-for 8h), or -off to go on now
@@ -41,6 +42,7 @@ import (
 	"github.com/Anchor-Terminal/anchorlab/gateway"
 	"github.com/Anchor-Terminal/anchorlab/golden"
 	"github.com/Anchor-Terminal/anchorlab/journal"
+	"github.com/Anchor-Terminal/anchorlab/judge"
 	"github.com/Anchor-Terminal/anchorlab/seal"
 	"github.com/Anchor-Terminal/anchorlab/stats"
 	"github.com/Anchor-Terminal/anchorlab/targets"
@@ -50,7 +52,7 @@ var version = "dev" // set with -ldflags "-X main.version=..."
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: anchor-lab run | bench | eval | preflight | cell | sync | stats | status | model | targets | retest | pause | skip | api | boxkey | version")
+		fmt.Fprintln(os.Stderr, "usage: anchor-lab run | bench | eval | preflight | cell | sync | stats | judge | status | model | targets | retest | pause | skip | api | boxkey | version")
 		os.Exit(2)
 	}
 	var err error
@@ -68,6 +70,8 @@ func main() {
 		err = syncCmd(args)
 	case "stats":
 		err = statsCmd(args)
+	case "judge":
+		err = judgeCmd(args)
 	case "status":
 		err = statusCmd(args, os.Stdout)
 	case "model":
@@ -853,6 +857,15 @@ func statsCmd(args []string) error {
 	}
 	sv := &stats.Server{Allow: ips, Fresh: *fresh, Secret: secret, Config: stats.Config{State: *state, Disks: ds, Model: os.Getenv("ANCHOR_LAB_MODEL"),
 		ModelURL: os.Getenv("ANCHOR_LAB_MODEL_URL"), Harness: version, BoxPub: envOr("ANCHOR_LAB_BOX_PUB", "/etc/anchor-lab/box.pub")}}
+	// the judge: the site's pictures go to the judge's model server on this machine and nowhere
+	// else, and only when the site's requests can be told from anyone else's
+	if base := envOr("ANCHOR_LAB_JUDGE", "http://127.0.0.1:8081"); base != "off" && secret != nil {
+		if !judge.Local(base) {
+			return errors.New("ANCHOR_LAB_JUDGE: the judge's model server is on this machine, or off")
+		}
+		js := judge.Server{Base: base}
+		sv.Judge = &stats.Judging{Ask: js.Ask, Up: js.Up}
+	}
 	hs := &http.Server{Handler: sv, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 8 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

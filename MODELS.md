@@ -372,11 +372,61 @@ anchor-lab eval -model inkling-2-mini+pi
 Another variant is a section and its lines, the same way: copy the model's section, change one
 thing, and name it after the change.
 
+## 8. The judge
+
+One model here isn't the router's and isn't one the lab tests servers with.
+[Shieldstral 1.0 3B](https://huggingface.co/mistralai/Shieldstral-1.0-3B) is Mistral's safety
+classifier (Apache 2.0, July 2026): it's shown a picture and one yes-or-no question, and answers
+with one token. The site asks it whether a picture a person uploaded may go on a public page
+(README.md, "The judge"; DESIGN.md, "The lab judges a picture for the site").
+
+| Name | Model | Build | Files |
+| --- | --- | --- | --- |
+| `shieldstral-1.0-3b` | Shieldstral 1.0 3B | Q8_0, noctrex's conversion | 3.65 GB, and the part that sees, `mmproj-F16.gguf`, 0.84 GB |
+
+Mistral publishes the weights as safetensors and no GGUF, so this is a community conversion, pinned
+by its SHA-256 like every file here. Q8_0 because the file is small either way, and a classifier
+read by the weight it puts on one token is the last place to save two gigabytes.
+
+```
+models/fetch.sh shieldstral-1.0-3b
+sudo MODELS=/srv/models bash models/install.sh
+```
+
+The second line starts `llama-judge.service`: a second `llama-server`, on `127.0.0.1:8081`, with
+this one model and its `--mmproj` file, one request at a time. It runs on the processor (`-ngl 0`,
+`--device none`, `--no-mmproj-offload`, and no device from `/dev` in its sandbox) and never on the
+GPU. The router keeps one model loaded and
+unloads it for the next, so a picture judged through it would throw out the model an evaluation is
+in the middle of using; and a process that reads strangers' pictures gets no GPU driver to talk
+to. It has no preset in `models/presets.ini` on purpose, so the router doesn't serve it and
+nothing can be benched or evaluated on it (`models.Judge`, and a test that says so).
+
+Its settings are its publisher's, and they're in the request, not in a preset: the card's system
+prompt, the question as `<Instruct>`, `<Query>` and `<Document>` with the picture last, one token,
+temperature 0, and the top 20 log-probabilities, from which the judge reads yes against no
+(`judge/judge.go`).
+
+```
+curl -s http://127.0.0.1:8081/health
+anchor-lab judge -scores some-picture.png
+journalctl -u llama-judge -f
+```
+
+`models/fetch.sh remove shieldstral-1.0-3b` deletes its files like any model's. Stop the service
+first (`sudo systemctl disable --now llama-judge`), or the site's uploads wait for a judge that
+can't start.
+
 ## When it doesn't work
 
 - **`vulkaninfo` shows llvmpipe and no Radeon.** The firmware or Mesa is missing or old: section 1.
 - **Out of device memory on load.** The GTT parameters didn't take (`cat /proc/cmdline`), or
   another model is still loaded. `curl -s http://127.0.0.1:8080/models` says what's loaded.
+- **`anchor-lab judge` says the judge's model isn't answering.** `systemctl status llama-judge`.
+  It isn't there until the model's two files are down and `models/install.sh` has run since. If
+  it's there and won't start, `journalctl -u llama-judge` says why: its flags were checked against
+  llama.cpp at commit 441c230 (December 2026), and an older build may not know one of them
+  (`./deploy.sh -llama` brings llama.cpp up to date).
 - **The harness says the model isn't answering.** `ANCHOR_LAB_MODEL_URL` must be
   `http://127.0.0.1:8080/v1`. llama-server's own default port is 9931, so the unit sets 8080.
 - **The model's name isn't known.** The name in `ANCHOR_LAB_MODEL` must be a section of

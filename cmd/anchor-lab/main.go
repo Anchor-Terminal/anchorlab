@@ -865,6 +865,9 @@ func statsCmd(args []string) error {
 		}
 		js := judge.Server{Base: base}
 		sv.Judge = &stats.Judging{Ask: js.Ask, Up: js.Up}
+		// how many pictures it passed and refused, kept in the directory systemd gives this
+		// service (StateDirectory= in its unit) and in memory without one
+		sv.Counts = stats.OpenJudged(os.Getenv("STATE_DIRECTORY"), time.Now())
 	}
 	hs := &http.Server{Handler: sv, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 8 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

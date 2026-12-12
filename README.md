@@ -311,6 +311,18 @@ its policies.
 anchor-lab judge -scores logo.png     # on the box, by hand: the same judgement, printed
 ```
 
+The box counts what it judged, and the stats carry the count in `judged`: pictures passed,
+refused and asked about with no verdict, in all and for each of the latest 30 days with any, the
+refusals by rule, and the time the verdicts took. Numbers and the rules' names, and nothing about
+any one picture. It's kept in one file of the stats service's own (`judged.json` in the
+directory systemd gives it), so it outlives a restart. A picture judged by hand with `anchor-lab
+judge` isn't counted: that asks the model's server itself.
+
+```
+"judged":{"since":"2026-12-12T09:00:00Z","last":"2026-12-14T16:20:11Z","ok":41,"no":6,"failed":2,"ms":431000,
+ "flags":{"code":1,"contact":4,"sexual":1},"days":[{"day":"2026-12-13","ok":18,"no":2,"failed":0},{"day":"2026-12-14","ok":23,"no":4,"failed":2}]}
+```
+
 `ANCHOR_LAB_JUDGE` in `/etc/anchor-lab/env` is the judge's model server: `http://127.0.0.1:8081`
 when it's left out, and `off` turns the route off. Like the lab's own model it has to be this
 machine. `./deploy.sh` sets it up on the box: it downloads the model's two files when they're

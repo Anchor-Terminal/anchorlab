@@ -752,7 +752,10 @@ func (sv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sv.transcript(w, r)
 		return
 	case "/v1/evals":
-		sv.evals(w)
+		sv.evals(w, "normal")
+		return
+	case "/v1/evals/hard":
+		sv.evals(w, "hard")
 		return
 	default:
 		http.NotFound(w, r)

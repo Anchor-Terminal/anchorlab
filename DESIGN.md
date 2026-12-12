@@ -784,6 +784,12 @@ small, they use the standard library only, and they treat everything above as da
 - **The admin page can queue the hard set.** The `eval` command takes `set: "hard"`, which queues
   the same request `anchor-lab eval -set hard` does. Force stays with the normal set, where the
   slow-model rule is.
+- **The hard set's scores are served on their own path.** Once the top ten had hard scores, Vlad,
+  11 December 2026: "can we show the results of the hard test in the lab view as well?".
+  `GET /v1/evals/hard` answers with each model's latest hard-set score in the same format as
+  `/v1/evals` (`anchor-lab-evals/1`, with `anchor-lab-eval-hard/N` as its set), signed for its own
+  path. `/v1/evals` stays the normal set's alone, so nothing that reads the Lab score sees a hard
+  score, and the site keeps them apart and shows them in the admin page's Lab tab.
 - **Research is filed by model, then company, then tool.** Each run's files go in
   `research/<model>/<company>/<tool>/<run>/`: the company-then-tool order Anchor Terminal's own
   research uses, with the model on top, so one model's work can be compared with another's or

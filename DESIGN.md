@@ -1025,6 +1025,23 @@ small, they use the standard library only, and they treat everything above as da
   than yes or no gives the site an error, and the site keeps the upload waiting. And a yes is a
   classifier's yes, not a promise: the site keeps the means to take a picture down, and to see
   what was refused and why.
+- **The box counts what it judged.** Vlad: "i also need stats from the box on images that have
+  been tested and found out to be good and not good". The stats (`anchor-lab-stats/1`) carry one
+  more field, `judged`: pictures passed, refused, and asked about with no verdict, in all and for
+  each of the latest 30 days with any, the refusals by rule, and the time the verdicts took added
+  up. It's a field beside the others, on a box that judges, so the version stays. It keeps the
+  rule for what leaves the box: counts, and the rules' fixed names. There is nothing about any
+  one picture in it, no name, no score and no time of its own, so the count can't be read back
+  into which picture was refused for what. The site has that for the pictures it holds.
+
+  The count has to outlive a restart to be worth reading, and every deploy restarts the service.
+  Until now the stats service wrote nothing but a command into the inbox. It now keeps one file
+  of its own, `judged.json`, in a directory systemd makes for it (`StateDirectory=` in its unit),
+  which nothing else on the box reads and which the lab's own state doesn't touch. Each day is
+  kept on its own for 400 days and older ones are added up, so the file stays a few kilobytes
+  and the totals stay whole. A request refused before the model is asked (a bad signature, a
+  file that isn't a picture) isn't counted: it was never judged. Counting from the service's log
+  would have needed it to read the system journal, which is more than a count is worth.
 
 ## How it gets to the site
 
@@ -1098,6 +1115,7 @@ real run, because the page should be shaped by what the results look like.
 | Latest results in the stats | 20 | `stats.Recent`, `labRecent` |
 | A picture the site may send to be judged | a PNG or JPEG, up to 512 KB and 1,024 pixels a side, in a request of up to 800 KB | `judge.MaxImageBytes`, `MaxSide`, `MaxBody` |
 | Questions in the `logo/1` policy, and the weight on yes that flags one | 7; over 0.5, and over 0.8 for a QR code or barcode | `judge.Policies` |
+| Days of counts of pictures judged that the stats carry, and that the box keeps one by one | 30, 400 | `stats.JudgedDays`, `judgedKept` |
 | How long a picture waits for the one being judged, and how long judging one may take | 20 seconds, 3 minutes | `stats.judgeWait`, `judgeLimit` |
 | The judge's model server | `127.0.0.1:8081`, one request at a time, 8 threads, 8,192 tokens of context, 12 GB of memory at most | `systemd/llama-judge.service` |
 | One question, by the picture's size | about 91 tokens in at 256 pixels a side, 360 at 512 and 1,143 at 1,024; 1 out | measured, 12 December 2026 (What was run, below) |
@@ -1117,8 +1135,9 @@ real run, because the page should be shaped by what the results look like.
   in-process servers, the score.
 - `stats`: what the admin page sees, and the server that answers it.
 - `judge`: the policies, the request and the verdict (`anchor-lab-judge/1`,
-  `anchor-lab-verdict/1`), and how the model is asked; `stats/judge.go` is the route, and
-  `systemd/llama-judge.service` the model's server.
+  `anchor-lab-verdict/1`), and how the model is asked; `stats/judge.go` is the route,
+  `stats/judged.go` the count of what was judged, and `systemd/llama-judge.service` the model's
+  server.
 - `brain`, `targets`.
 - `systemd`, `install.sh`: the units and the one script root runs on the box.
 - `MODELS.md`, `models/`: the models, their pinned files, the server's presets, and the scripts that
@@ -1192,6 +1211,10 @@ real run, because the page should be shaped by what the results look like.
     question at 256, 62 at 1,024.
   - `systemd-analyze verify` on `llama-judge.service` said only that llama-server isn't installed
     on that machine, and the server there took the unit's flags as far as opening its files.
+- Run, for the count of pictures judged: its tests, which take a pass, a refusal and a silent
+  model through the route and read the count back from the stats and from its file.
+  `systemd-analyze verify` on the stats unit with `StateDirectory=` added had nothing new to say.
+  Not run: the unit on a real machine, where systemd makes the directory.
 - Not run, for the judge: anything on the box, so its time there isn't known, nor its memory with
   Q8_0. Any picture that breaks the first four rules: none was drawn or fetched for this, and the
   publisher's table is what stands behind those four. The final seven-question policy through

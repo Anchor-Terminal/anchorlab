@@ -148,10 +148,25 @@ func (sv *Server) judge(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, judge.ErrModel) || errors.Is(err, judge.ErrAnswer) {
 			code = http.StatusServiceUnavailable
 		}
+		if code == http.StatusServiceUnavailable {
+			sv.counts().Note(nil, time.Now()) // asked about, and no verdict
+		}
 		no(code, err.Error())
 		return
 	}
+	sv.counts().Note(&v, time.Now())
 	// to the service's log (journald): the site's name for the picture and the verdict, nothing of the picture
 	fmt.Fprintf(os.Stderr, "judged %s for %s: %s\n", v.ID, r.RemoteAddr, v)
 	sv.judgeAnswer(w, http.StatusOK, v)
+}
+
+// counts is the count of pictures judged: the one the service was started with, or one kept in
+// memory from now.
+func (sv *Server) counts() *JudgedLedger {
+	sv.countOnce.Do(func() {
+		if sv.Counts == nil {
+			sv.Counts = OpenJudged("", time.Now())
+		}
+	})
+	return sv.Counts
 }

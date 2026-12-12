@@ -82,6 +82,9 @@ type Stats struct {
 	ModelSizes map[string]int64 `json:"modelSizes,omitempty"`
 	Recent     []Result         `json:"recent"`
 	System     System           `json:"system"`
+	// Judged is the count of the pictures the box has judged for the site (judged.go), nil on a
+	// box that judges none
+	Judged *Judged `json:"judged,omitempty"`
 }
 
 // Current is the run in progress.
@@ -697,6 +700,9 @@ type Server struct {
 	Secret []byte
 	// Judge asks the judge's model about a picture (judge.go); nil, and /v1/judge isn't there
 	Judge *Judging
+	// Counts is the count of pictures judged (judged.go); nil, and it's kept in memory from the
+	// first picture on
+	Counts *JudgedLedger
 
 	mu      sync.Mutex
 	last    []byte
@@ -705,6 +711,7 @@ type Server struct {
 
 	judgeOnce sync.Once
 	judging   chan struct{}
+	countOnce sync.Once
 }
 
 // boxFingerprint is the fingerprint of the box's public key, "" when install.sh hasn't made it.
@@ -772,7 +779,11 @@ func (sv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	sv.mu.Lock()
 	if sv.last == nil || time.Since(sv.at) >= sv.Fresh {
-		b, err := json.Marshal(Collect(sv.Config))
+		st := Collect(sv.Config)
+		if sv.Judge != nil { // the box judges pictures: how many, and how they went
+			st.Judged = sv.counts().View()
+		}
+		b, err := json.Marshal(st)
 		if err != nil {
 			sv.mu.Unlock()
 			http.Error(w, "stats", http.StatusInternalServerError)

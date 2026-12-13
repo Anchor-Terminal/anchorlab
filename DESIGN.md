@@ -1325,6 +1325,9 @@ real run, because the page should be shaped by what the results look like.
   publisher's table is what stands behind those four. The final seven-question policy through
   `anchor-lab judge` in one go: the split questions were put to the model with the same prompt by
   a script. And fifteen pictures is fifteen pictures: the lines are first guesses.
+- Not run: the units on a real machine, and `explore` with a real model against a real server. The
+  first run on the box is the test of both. The likeliest thing to need a change is the cell
+  unit's system call filter, which fails closed: a cell that can't build says so in the journal.
 - Run, for the three harness gaps of 13 December 2026: the tests, the quick ones and the ones that
   compile, and `./build.sh`. The schema reader against 29 schemas and arguments, the ones it
   leaves to the server among them, and once by hand against the 31 tools Anchor Terminal's own
@@ -1341,9 +1344,6 @@ real run, because the page should be shaped by what the results look like.
   sent" fixes its arguments or gives the tool up, or what a server of 200 tools costs in time
   now that all of them are tried. `run.end` carries `unfit` and a batched run writes
   `explore.batches`, so the first runs on the box will say.
-- Not run: the units on a real machine, and `explore` with a real model against a real server. The
-  first run on the box is the test of both. The likeliest thing to need a change is the cell
-  unit's system call filter, which fails closed: a cell that can't build says so in the journal.
 
 ## Open
 

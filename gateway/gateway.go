@@ -32,6 +32,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 // Limits bound one run against one server.
@@ -142,8 +143,9 @@ func changePolicy(t Tool) (bool, string) {
 type Call struct {
 	Tool string
 	// ok | tool_error | rpc_error | http_error | auth (401 or 403: the server wants a key) | timeout |
-	// unreachable | too_big | incomplete (the answer broke off part way), for calls that were sent; refused | budget | keyed for calls that weren't
-	// (keyed: the server has said twice it wants a key, so the lab stops asking it this run)
+	// unreachable | too_big | incomplete (the answer broke off part way), for calls that were sent; refused | budget | keyed | unfit for calls that weren't
+	// (keyed: the server has said twice it wants a key, so the lab stops asking it this run;
+	// unfit: the arguments don't fit the tool's own input schema, and the call was held back, fits.go)
 	Status string
 	HTTP   int
 	Ms     int
@@ -151,6 +153,7 @@ type Call struct {
 	Resp   int
 	DryRun bool // a change tool, called in the dry run it declares
 	Cut    bool // the answer was longer than Limits.MaxText, and the program got the first part
+	Left   int  // how many characters of the answer the program didn't get, when it was cut
 	// Args is the arguments the call was asked for with, as the program sent them. They stay in
 	// memory for the harness (the evaluation reads them to tell which listing a call was about)
 	// and are never written to an event or a result: they're a model's words.
@@ -164,6 +167,9 @@ type Reply struct {
 	Data  json.RawMessage `json:"data,omitempty"`
 	Error string          `json:"error,omitempty"`
 	Ms    int             `json:"ms"`
+	// Cut is how many characters of the answer's text were left out, when it was longer than a
+	// program is handed (Limits.MaxText): Text is the first part, and the program can ask for less
+	Cut int `json:"cut,omitempty"`
 }
 
 // Session is one run's connection to one server.
@@ -189,6 +195,17 @@ type Session struct {
 	last  time.Time
 	tools map[string]Tool
 	calls []Call
+	held  map[string]int // calls held back for their arguments, by tool (HeldBack)
+}
+
+// spoke says whether the server has turned down a call to this tool in its own words.
+func spoke(calls []Call, tool string) bool {
+	for _, c := range calls {
+		if c.Tool == tool && (c.Status == "tool_error" || c.Status == "rpc_error") {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrStatus is why a session couldn't be opened, as a Result's status.
@@ -510,7 +527,7 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 		return fail("refused", "the lab doesn't call this tool: "+why)
 	}
 	if len(args) > s.Limits.MaxArgs {
-		return fail("refused", "the arguments are too big")
+		return fail("refused", fmt.Sprintf("the arguments are %d bytes, and a call takes %d at most", len(args), s.Limits.MaxArgs))
 	}
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)
@@ -529,6 +546,7 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 	}
 	s.mu.Lock()
 	made, auths, oks := 0, 0, 0
+	check := s.held[name] < HeldBack && !spoke(s.calls, name)
 	for _, x := range s.calls {
 		if Sent(x.Status) {
 			made++
@@ -553,6 +571,20 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 	if s.api != nil {
 		return s.callAPI(ctx, c, name, obj)
 	}
+	// Arguments that don't fit the tool's own schema are the model's mistake, and it's told which
+	// ones before the server is: the call isn't sent and isn't counted for or against the tool.
+	// Twice a tool at most, and never after the server has turned a call to it down (HeldBack).
+	if check {
+		if why := Misfits(t.InputSchema, obj); len(why) > 0 {
+			s.mu.Lock()
+			if s.held == nil {
+				s.held = map[string]int{}
+			}
+			s.held[name]++
+			s.mu.Unlock()
+			return fail("unfit", "not sent: the arguments don't fit this tool's input schema. "+strings.Join(why, ". ")+". Fix them and call again.")
+		}
+	}
 	start := time.Now()
 	res, meta, err := s.rpc(ctx, "tools/call", map[string]any{"name": name, "arguments": obj})
 	c.Ms, c.HTTP, c.Resp = int(time.Since(start).Milliseconds()), meta.http, meta.bytes
@@ -562,7 +594,7 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 		if errors.As(err, &es) {
 			status = map[string]string{"auth": "auth", "error": "rpc_error", "unreachable": "unreachable", "refused": "refused", "timeout": "timeout", "too_big": "too_big", "http": "http_error", "incomplete": "incomplete"}[es.Status]
 		}
-		return fail(status, clip(err.Error(), 600))
+		return fail(status, Short(err.Error(), 600))
 	}
 	var out struct {
 		Content []struct {
@@ -585,18 +617,23 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 		}
 	}
 	full := strings.TrimSpace(text.String())
-	c.Cut = len(full) > s.Limits.MaxText
-	r := Reply{OK: !out.IsError, Text: clip(full, s.Limits.MaxText), Ms: c.Ms}
+	r := Reply{OK: !out.IsError, Ms: c.Ms}
 	if len(out.Structured) > 0 && len(out.Structured) <= s.Limits.MaxText {
 		r.Data = out.Structured
+	} else if full == "" && len(out.Structured) > 0 {
+		// structured content too long to hand over, and no text beside it: its first part goes as
+		// the text, so the program has something to read and knows how much is missing
+		full = string(out.Structured)
 	}
+	r.Text, r.Cut = Head(full, s.Limits.MaxText)
+	c.Cut, c.Left = r.Cut > 0, r.Cut
 	c.Status = "ok"
 	if out.IsError {
 		c.Status = "tool_error"
 		// the tool's own words, so the program (and the model reading what it printed) can see why
 		// and try again with better arguments: the SDK documents Error as why it failed
 		r.Error = "the tool answered with an error"
-		if why := clip(strings.TrimSpace(text.String()), 2000); why != "" {
+		if why := Short(strings.TrimSpace(text.String()), 2000); why != "" {
 			r.Error += ": " + why
 		}
 	}
@@ -605,7 +642,9 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 }
 
 // Sent says whether a call with this status was sent to the server.
-func Sent(status string) bool { return status != "refused" && status != "budget" && status != "keyed" }
+func Sent(status string) bool {
+	return status != "refused" && status != "budget" && status != "keyed" && status != "unfit"
+}
 
 func (s *Session) record(c Call) {
 	s.mu.Lock()
@@ -699,7 +738,7 @@ func (s *Session) rpc(ctx context.Context, method string, params any) (json.RawM
 	meta.bytes = len(raw)
 	raw = s.redact(raw)
 	if int64(len(raw)) > s.Limits.MaxBody {
-		return nil, meta, &ErrStatus{"too_big", fmt.Sprintf("the answer is over %d bytes", s.Limits.MaxBody)}
+		return nil, meta, &ErrStatus{"too_big", tooBig(s.Limits.MaxBody, resp.ContentLength)}
 	}
 	if err != nil && len(raw) == 0 {
 		if isTimeout(err) || errors.Is(err, context.DeadlineExceeded) {
@@ -720,7 +759,7 @@ func (s *Session) rpc(ctx context.Context, method string, params any) (json.RawM
 		}
 		return r
 	}, string(raw))); b != "" {
-		said = ": " + clip(b, 400)
+		said = ": " + Short(b, 400)
 	}
 	switch {
 	case resp.StatusCode == 401 || resp.StatusCode == 403:
@@ -738,7 +777,7 @@ func (s *Session) rpc(ctx context.Context, method string, params any) (json.RawM
 		return nil, meta, &ErrStatus{"error", "no JSON-RPC answer to the request in what came back"}
 	}
 	if msg.Error != nil {
-		return nil, meta, &ErrStatus{"error", fmt.Sprintf("JSON-RPC error %d: %s", msg.Error.Code, clip(msg.Error.Message, 300))}
+		return nil, meta, &ErrStatus{"error", fmt.Sprintf("JSON-RPC error %d: %s", msg.Error.Code, Short(msg.Error.Message, 300))}
 	}
 	return msg.Result, meta, nil
 }
@@ -807,6 +846,69 @@ func clip(s string, n int) string {
 		return s
 	}
 	return string(r[:n])
+}
+
+// Head is the first n characters of s, and how many were left out: 0 when s is whole.
+func Head(s string, n int) (string, int) {
+	if len(s) <= n {
+		return s, 0 // no more bytes than n, so no more characters
+	}
+	seen := 0
+	for i := range s {
+		if seen == n {
+			return s[:i], utf8.RuneCountInString(s[i:])
+		}
+		seen++
+	}
+	return s, 0
+}
+
+// Short is s cut to its first n characters with a note of how many were left out, for words a
+// model reads: something cut short says that it was, and by how much.
+func Short(s string, n int) string {
+	head, left := Head(s, n)
+	if left == 0 {
+		return s
+	}
+	return head + fmt.Sprintf(" [cut here: %d more characters]", left)
+}
+
+// tooBig is what a program is told of an answer the lab stopped reading: the most it reads, and
+// the answer's own size when the server said it.
+func tooBig(limit, declared int64) string {
+	if declared > limit {
+		return fmt.Sprintf("the answer is %d bytes by the server's own count, and the lab reads %d at most: ask for less", declared, limit)
+	}
+	return fmt.Sprintf("the answer is over %d bytes, the most the lab reads, and the server didn't say how long it is: ask for less", limit)
+}
+
+// CutNote tells the model which of a program's calls had their answers cut short on the way to
+// the program, and by how much: the program got the first part with nothing in it to say so, and
+// the model only reads what the program printed. Empty when none was.
+func CutNote(calls []Call, max int) string {
+	var names []string
+	left := map[string]int{}
+	for _, c := range calls {
+		if !c.Cut || c.Left <= 0 {
+			continue
+		}
+		if _, seen := left[c.Tool]; !seen {
+			names = append(names, c.Tool)
+		}
+		left[c.Tool] = c.Left // the latest call's, when a tool was cut more than once
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(names))
+	for i, n := range names {
+		if i == 8 {
+			parts = append(parts, fmt.Sprintf("and %d more tools", len(names)-i))
+			break
+		}
+		parts = append(parts, fmt.Sprintf("%s (%d more characters)", clip(n, 96), left[n]))
+	}
+	return fmt.Sprintf("A program is handed the first %d characters of a tool's answer, and these were longer: %s. Their Result's Cut says by how much. Ask the tool for less: a smaller page, a limit, fewer fields.\n", max, strings.Join(parts, ", "))
 }
 
 // Percentile is the p-th percentile (0 to 100) of ms, 0 for none.

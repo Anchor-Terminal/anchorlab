@@ -247,18 +247,21 @@ func nativeAnswer(r gateway.Reply) string {
 	}
 	if !r.OK {
 		if body != "" {
-			return "Error: " + r.Error + "\n" + clipNative(body)
+			return "Error: " + r.Error + "\n" + clipNative(body, r.Cut)
 		}
 		return "Error: " + r.Error
 	}
-	return clipNative(body)
+	return clipNative(body, r.Cut)
 }
 
-func clipNative(s string) string {
-	if len(s) <= nativeClip {
+// clipNative is a native call's answer cut to what the model reads of one, saying how many more
+// characters there were: the ones cut here, and the ones the gateway had already left out (gone).
+func clipNative(s string, gone int) string {
+	head, left := gateway.Head(s, nativeClip)
+	if left+gone == 0 {
 		return s
 	}
-	return s[:nativeClip] + fmt.Sprintf("\n[cut here: %d more characters]", len(s)-nativeClip)
+	return head + fmt.Sprintf("\n[cut here: %d more characters]", left+gone)
 }
 
 // replyText is a reply as written to the run's folder: its text and the calls it asked for.

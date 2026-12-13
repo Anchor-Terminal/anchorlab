@@ -378,7 +378,7 @@ func (s *Session) callAPI(ctx context.Context, c Call, name string, args map[str
 	case err != nil && (isTimeout(err) || errors.Is(err, context.DeadlineExceeded)):
 		return fail("timeout", "the answer stopped part way")
 	case int64(len(body)) > s.Limits.MaxBody:
-		return fail("too_big", fmt.Sprintf("the answer is over %d bytes", s.Limits.MaxBody))
+		return fail("too_big", tooBig(s.Limits.MaxBody, resp.ContentLength))
 	case err != nil:
 		// the connection broke before the body was whole (it declared more bytes than came, or the
 		// stream ended in the middle). What came is kept out of the answer: half a document isn't
@@ -396,13 +396,14 @@ func (s *Session) callAPI(ctx context.Context, c Call, name string, args map[str
 	case code == 429 || code >= 500:
 		// the API is busy or broken, which no better argument would change: it isn't the
 		// program's error to fix (tool_error), and gBench counts a 429 as the server's too
-		return fail("http_error", fmt.Sprintf("HTTP %d: %s", code, clip(text, 2000)))
+		return fail("http_error", fmt.Sprintf("HTTP %d: %s", code, Short(text, 2000)))
 	default:
 		// the API's own words, so the program can see why and try again with better parameters
-		return fail("tool_error", fmt.Sprintf("HTTP %d: %s", code, clip(text, 2000)))
+		return fail("tool_error", fmt.Sprintf("HTTP %d: %s", code, Short(text, 2000)))
 	}
-	c.Status, c.Cut = "ok", len(text) > s.Limits.MaxText
-	r := Reply{OK: true, Text: clip(text, s.Limits.MaxText), Ms: c.Ms}
+	r := Reply{OK: true, Ms: c.Ms}
+	r.Text, r.Cut = Head(text, s.Limits.MaxText)
+	c.Status, c.Cut, c.Left = "ok", r.Cut > 0, r.Cut
 	if len(body) <= s.Limits.MaxText && json.Valid(body) {
 		r.Data = body
 	}

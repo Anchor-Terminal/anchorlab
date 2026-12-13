@@ -138,7 +138,7 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 	ex := connect
 	ex.Task, ex.Model, ex.Started = "explore", o.Model, o.now().UTC()
 	sess.OnCall = func(c gateway.Call) {
-		j.Event(run, "call", map[string]any{"tool": c.Tool, "status": c.Status, "http": c.HTTP, "ms": c.Ms, "reqBytes": c.Req, "respBytes": c.Resp, "dryRun": c.DryRun})
+		j.Event(run, "call", map[string]any{"tool": c.Tool, "status": c.Status, "http": c.HTTP, "ms": c.Ms, "reqBytes": c.Req, "respBytes": c.Resp, "dryRun": c.DryRun, "cutChars": c.Left})
 	}
 	failed := o.explore(ctx, run, sess, tools, &ex)
 	tally(&ex, tools, sess.Calls())
@@ -152,8 +152,14 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 		j.Event(run, "explore.withheld", map[string]any{"failed": failed, "calls": ex.Calls, "toolsOk": ex.ToolsOK})
 		return append(out, ex)
 	}
+	unfit := 0 // calls held back for their arguments: the box's own count, not part of a result
+	for _, c := range sess.Calls() {
+		if c.Status == "unfit" {
+			unfit++
+		}
+	}
 	j.Event(run, "run.end", map[string]any{"outcome": ex.Outcome, "calls": ex.Calls, "errors": ex.Errors, "toolsOk": ex.ToolsOK, "toolsTried": ex.ToolsTried, "turns": ex.Turns, "p50Ms": ex.P50Ms,
-		"modelMs": ex.ModelMs, "promptTokens": ex.PromptTokens, "outputTokens": ex.OutputTokens, "cellMs": ex.CellMs, "wallMs": ex.WallMs})
+		"modelMs": ex.ModelMs, "promptTokens": ex.PromptTokens, "outputTokens": ex.OutputTokens, "cellMs": ex.CellMs, "wallMs": ex.WallMs, "unfit": unfit})
 	j.Result(ex)
 	return append(out, ex)
 }
@@ -288,11 +294,16 @@ func (o Options) explore(ctx context.Context, run string, sess *gateway.Session,
 		}
 		sess.Limits.MaxCalls = gateway.CallBudget(callable, o.Attempts)
 	}
+	list := newListing(tools)
+	turns := list.turns(o.MaxTurns)
+	if list.batches > 1 {
+		j.Event(run, "explore.batches", map[string]any{"batches": list.batches, "first": len(list.first), "turns": turns})
+	}
 	msgs := []brain.Message{
 		{Role: "system", Content: fmt.Sprintf(system, subject(sess), o.Attempts, cell.SDK())},
-		{Role: "user", Content: describe(tools) + "\nWrite the first program."},
+		{Role: "user", Content: list.intro() + "\nWrite the first program."},
 	}
-	for turn := 1; turn <= o.MaxTurns && ctx.Err() == nil; turn++ {
+	for turn := 1; turn <= turns && ctx.Err() == nil; turn++ {
 		start := time.Now()
 		text, usage, err := o.Brain.Chat(ctx, msgs)
 		r.Turns = turn
@@ -326,7 +337,15 @@ func (o Options) explore(ctx context.Context, run string, sess *gateway.Session,
 			j.Event(run, "cell.failed", map[string]any{"turn": turn, "why": err.Error()})
 			return "cell"
 		}
+		before := len(sess.Calls())
 		res, err := cell.Run(ctx, conn, code, o.JobTimeout, func(tool string, args json.RawMessage) any {
+			if list.waiting(tool) {
+				// a tool the model hasn't been shown yet is tried once it has been: a guess at
+				// its arguments from its name alone would be a try the server answers for
+				list.ask(tool)
+				j.Event(run, "call.early", map[string]any{"tool": tool, "turn": turn})
+				return gateway.Reply{Error: "not sent: you haven't been shown this tool's description and input schema yet. Asking for it here has put it in the next message: call it after that."}
+			}
 			return sess.CallTool(ctx, tool, args)
 		})
 		if errors.Is(err, cell.ErrProgram) {
@@ -365,17 +384,28 @@ func (o Options) explore(ctx context.Context, run string, sess *gateway.Session,
 		var obs strings.Builder
 		switch {
 		case !res.Built:
-			fmt.Fprintf(&obs, "The program didn't compile:\n%s\n", clip(res.BuildErr, 8000))
+			obs.WriteString(cell.Shown("The program didn't compile. The compiler said", res.BuildErr, res.BuildErrBytes, 8000))
 		default:
-			fmt.Fprintf(&obs, "The program printed:\n%s\n", clip(res.Stdout, 12000))
+			obs.WriteString(cell.Shown("The program printed", res.Stdout, res.StdoutBytes, 12000))
 			if res.Stderr != "" {
-				fmt.Fprintf(&obs, "and on standard error:\n%s\n", clip(res.Stderr, 3000))
+				obs.WriteString(cell.Shown("and on standard error", res.Stderr, res.StderrBytes, 3000))
 			}
 			if res.TimedOut {
-				obs.WriteString("It was stopped for running too long.\n")
+				fmt.Fprintf(&obs, "It was stopped for running longer than %s.\n", o.JobTimeout)
 			}
+			obs.WriteString(gateway.CutNote(sess.Calls()[before:], sess.Limits.MaxText))
 		}
-		fmt.Fprintf(&obs, "\nTools still without an answer that wasn't an error: %s. Calls left: %d. Write the next program for those, or reply DONE.", strings.Join(left, ", "), sess.Limits.MaxCalls-used)
+		now, later, described := list.next(left)
+		fmt.Fprintf(&obs, "\nTools still without an answer that wasn't an error: %s. ", strings.Join(now, ", "))
+		if later > 0 {
+			fmt.Fprintf(&obs, "%d more are described in later messages. ", later)
+		}
+		fmt.Fprintf(&obs, "Calls left: %d.", sess.Limits.MaxCalls-used)
+		if described != "" {
+			obs.WriteString("\n\nOf those, the ones the first message didn't describe, as the server describes them:\n" + described + "\nWrite the next program for the tools named above, or reply DONE.")
+		} else {
+			obs.WriteString(" Write the next program for those, or reply DONE.")
+		}
 		msgs = append(msgs, brain.Message{Role: "user", Content: obs.String()})
 	}
 	return ""
@@ -402,31 +432,197 @@ func remaining(tools []gateway.Tool, calls []gateway.Call, attempts int) []strin
 	return left
 }
 
-// describe is the tool list as the model reads it: the server's own words, cut to size.
-func describe(tools []gateway.Tool) string {
-	var b strings.Builder
-	shown := 0
-	fmt.Fprintf(&b, "The server lists %d tools.\n", len(tools))
+// What a model is shown of a server's tools in one message (DESIGN.md, "A big server's tools are
+// described a batch at a time").
+const (
+	batchTools = 40    // tools
+	batchChars = 60000 // characters of their descriptions and schemas together
+)
+
+// listing is a server's tools as the model is shown them. A server whose list fits one message is
+// shown whole, as it always was. A bigger one is described a batch at a time: the first batch in
+// the first message, which is never cut from what the model reads (brain.Fit), and the others in
+// the messages after each program, where a tool is described again for as long as it still has no
+// answer, since an older message may have been cut by then. A tool is called only once it has been
+// described: a call before that isn't sent, and brings the description forward.
+type listing struct {
+	tools   []gateway.Tool
+	by      map[string]gateway.Tool
+	whole   bool            // the list fits one message, and is shown as the server gives it
+	first   map[string]bool // described in the first message
+	later   map[string]bool // callable, and described after it, a batch at a time
+	seen    map[string]bool // of those, the ones described so far
+	open    map[string]bool // and the ones the latest message describes
+	asked   []string        // not described yet, and called by a program: described next
+	batches int             // messages it takes to describe every callable tool once
+}
+
+func newListing(tools []gateway.Tool) *listing {
+	l := &listing{tools: tools, by: map[string]gateway.Tool{}, first: map[string]bool{}, later: map[string]bool{}, seen: map[string]bool{}, open: map[string]bool{}, batches: 1}
+	size := 0
 	for _, t := range tools {
-		if shown == 40 {
-			fmt.Fprintf(&b, "\n(%d more tools aren't shown.)\n", len(tools)-shown)
-			break
+		l.by[t.Name] = t
+		size += len(block(t))
+	}
+	if len(tools) <= batchTools && size <= batchChars {
+		l.whole = true
+		for _, t := range tools {
+			l.first[t.Name] = true
 		}
-		shown++
-		ok, why := gateway.Callable(t)
-		mark := "callable"
-		switch {
-		case !ok:
-			mark = "do not call (" + why + ")"
-		case gateway.DryRun(t):
-			mark = "callable, in a dry run: it changes something, so the lab always sends dryRun: true and it only says what it would do"
+		return l
+	}
+	// the tools the lab will call, in the server's order, a batch at a time
+	n, chars := 0, 0
+	for _, t := range tools {
+		if ok, _ := gateway.Callable(t); !ok {
+			continue
 		}
-		fmt.Fprintf(&b, "\n## %s [%s]\n%s\n", clip(t.Name, 96), mark, clip(strings.TrimSpace(t.Description), 500))
-		if ok && len(t.InputSchema) > 0 {
-			fmt.Fprintf(&b, "input schema: %s\n", clip(string(t.InputSchema), 3000))
+		d := len(block(t))
+		if n > 0 && (n == batchTools || chars+d > batchChars) {
+			l.batches++
+			n, chars = 0, 0
+		}
+		n++
+		chars += d
+		if l.batches == 1 {
+			l.first[t.Name] = true
+		} else {
+			l.later[t.Name] = true
 		}
 	}
+	return l
+}
+
+// turns is the replies an explore of this server gets: the usual number, and two more for every
+// batch after the first, one to try its tools and one to fix what failed, up to three times the
+// usual. A limit that can't cover a server's tools measures the limit, not the tools.
+func (l *listing) turns(usual int) int {
+	return min(usual+2*(l.batches-1), 3*usual)
+}
+
+// waiting says whether name is a tool the model hasn't been shown yet.
+func (l *listing) waiting(name string) bool { return l.later[name] && !l.seen[name] }
+
+// ask notes that a program called a tool before it was described, so it's described next.
+func (l *listing) ask(name string) {
+	for _, a := range l.asked {
+		if a == name {
+			return
+		}
+	}
+	l.asked = append(l.asked, name)
+}
+
+// block is one tool as the model reads it: the server's own words, cut to size, and what was cut
+// said.
+func block(t gateway.Tool) string {
+	ok, why := gateway.Callable(t)
+	mark := "callable"
+	switch {
+	case !ok:
+		mark = "do not call (" + why + ")"
+	case gateway.DryRun(t):
+		mark = "callable, in a dry run: it changes something, so the lab always sends dryRun: true and it only says what it would do"
+	}
+	b := fmt.Sprintf("\n## %s [%s]\n%s\n", clip(t.Name, 96), mark, clip(strings.TrimSpace(t.Description), 500))
+	if ok && len(t.InputSchema) > 0 {
+		b += fmt.Sprintf("input schema: %s\n", clip(string(t.InputSchema), 3000))
+	}
+	return b
+}
+
+// intro is the first message's tool list.
+func (l *listing) intro() string {
+	var b strings.Builder
+	if l.whole {
+		fmt.Fprintf(&b, "The server lists %d tools.\n", len(l.tools))
+		for _, t := range l.tools {
+			b.WriteString(block(t))
+		}
+		return b.String()
+	}
+	var never, wait []string
+	for _, t := range l.tools {
+		switch {
+		case l.later[t.Name]:
+			wait = append(wait, clip(t.Name, 96))
+		case !l.first[t.Name]:
+			never = append(never, clip(t.Name, 96))
+		}
+	}
+	fmt.Fprintf(&b, "The server lists %d tools: %d the lab will call, and %d it won't, which are only named.", len(l.tools), len(l.first)+len(l.later), len(never))
+	if len(wait) > 0 {
+		fmt.Fprintf(&b, " That's more than one message holds, so the ones to call are described to you a batch at a time: the first %d here, and the others in the messages that follow your programs. Call a tool only once it has been described to you.", len(l.first))
+	}
+	b.WriteString("\n")
+	for _, t := range l.tools {
+		if l.first[t.Name] {
+			b.WriteString(block(t))
+		}
+	}
+	if len(wait) > 0 {
+		fmt.Fprintf(&b, "\nDescribed later: %s.\n", names(wait))
+	}
+	if len(never) > 0 {
+		fmt.Fprintf(&b, "\nDo not call these. They change something, or may, and the lab sends nothing that could: %s.\n", names(never))
+	}
 	return b.String()
+}
+
+// names is a list of tool names for a sentence, the first 400 of them.
+func names(list []string) string {
+	if len(list) > 400 {
+		return strings.Join(list[:400], ", ") + fmt.Sprintf(", and %d more", len(list)-400)
+	}
+	return strings.Join(list, ", ")
+}
+
+// next is what follows a program: of the tools still without an answer (left, in the server's
+// order), the ones the model may call now, how many wait for a later message, and the
+// descriptions this message carries. Those are the tools described since the first message that
+// still have no answer, then the ones a program asked for, then the next in the server's order,
+// as many as a message holds.
+func (l *listing) next(left []string) (now []string, later int, described string) {
+	still := map[string]bool{}
+	for _, n := range left {
+		still[n] = true
+	}
+	open := map[string]bool{}
+	var b strings.Builder
+	full := false
+	add := func(n string) {
+		if full || open[n] || !still[n] || !l.later[n] {
+			return
+		}
+		d := block(l.by[n])
+		if len(open) > 0 && (len(open) == batchTools || b.Len()+len(d) > batchChars) {
+			full = true
+			return
+		}
+		open[n] = true
+		b.WriteString(d)
+	}
+	for _, n := range left {
+		if l.open[n] {
+			add(n)
+		}
+	}
+	for _, n := range l.asked {
+		add(n)
+	}
+	for _, n := range left {
+		add(n)
+	}
+	l.open, l.asked = open, nil
+	for n := range open {
+		l.seen[n] = true
+	}
+	for _, n := range left {
+		if l.first[n] || l.seen[n] {
+			now = append(now, n)
+		}
+	}
+	return now, len(left) - len(now), b.String()
 }
 
 var fence = regexp.MustCompile("(?s)```(?:go|golang)?[ \\t]*\\r?\\n(.*?)```")
@@ -445,9 +641,5 @@ func extract(text string) (code string, done bool) {
 	return "", strings.Trim(rest, " .*`\"'") == "DONE"
 }
 
-func clip(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + " […]"
-}
+// clip is s cut to n characters, saying how many more there were.
+func clip(s string, n int) string { return gateway.Short(s, n) }

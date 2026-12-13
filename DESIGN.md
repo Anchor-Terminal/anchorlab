@@ -1043,6 +1043,108 @@ small, they use the standard library only, and they treat everything above as da
   file that isn't a picture) isn't counted: it was never judged. Counting from the service's log
   would have needed it to read the system journal, which is more than a count is worth.
 
+- **A big server's tools are described a batch at a time.** Vlad, 13 December 2026, with a
+  builder's public list of 75 things an agent harness should check for: "On our harness on anchor
+  lab, do we do all of these things when we test the endpoints?" Most of the list is for a chat
+  product with a person in it and doesn't apply here. Of what does, three gaps changed what a
+  vendor's result says, and of those: "yeah, fix the first 3 please". This is the first. The
+  model was shown 40 tools with their descriptions and schemas, and every tool after the 40th by
+  name only, in the line that says what still has no answer. On a server with 53 tools the last 13
+  were called from their names alone, and each guess that failed was a try the server answered
+  for. An HTTP API had it worse: its list is every operation in the order the paths sort, the ones
+  the lab never sends included, so most of the 40 described could be operations it won't call.
+
+  A list that fits one message is shown whole, as it always was: up to 40 tools and 60,000
+  characters of descriptions and schemas. A bigger one is described a batch at a time, the tools
+  the lab will call only, in the server's order (`listing` in `agent/agent.go`). The first batch is
+  in the first message, which is never cut when a conversation is shortened to fit the context
+  (`brain.Fit`). The next comes after each program, and a tool described since the first message
+  is described again in every message for as long as it has no answer, because the message that
+  first described it may have been cut by then. The tools the lab won't call are named once and
+  not described: nothing is tried there.
+
+  A tool is called only once it has been described. A program that calls one early isn't sent
+  (`call.early` in the journal, nothing in the result), and the tool is described in the next
+  message ahead of the others. That's how a model gets at a later tool whose answer it needs for
+  an earlier one's arguments. A tool that has been described stays callable.
+
+  Two other ways were turned down. Sending the whole list at once: a server with 200 tools at
+  1,500 characters each is 300,000 characters, more than the smallest context a model has here.
+  And a tool of the lab's own that returns a description when asked: it leaves it to the model to
+  think of asking, where the harness already knows which tools are left.
+
+  The replies an explore gets grow with the batches, two for each after the first (one to try its
+  tools, one to fix what failed), up to three times the usual 12. It's the reason the calls grow
+  with the tools: a limit that can't cover a server's tools measures the limit. What one
+  description or schema is cut to, 500 and 3,000 characters, didn't move.
+- **Arguments are checked against the tool's own schema before the server is asked.** The second
+  gap. A call went to the server whatever its arguments were. When they didn't fit the schema the
+  server had published, its refusal was counted as the tool's error and as one of the three tries
+  the tool gets. That's a model's mistake written on a vendor's record, and a call nobody needed
+  to make on somebody else's server.
+
+  The gateway now reads the schema first (`gateway.Misfits`). A call that doesn't fit isn't sent.
+  The program is told which arguments and why, all of them at once up to five (`"limit" has to be
+  an integer, and it's "5"`), and the call is no try and no error: its status is `unfit`, it's
+  counted nowhere in a result, the journal has it, and `run.end` says how many there were. What
+  the lab reads is the part of JSON Schema that means the same in every language a server is
+  written in: type, required, properties, items, enum, const, a number's bounds, a string's
+  length and a list's, allOf, anyOf, oneOf, and a `$ref` inside the schema.
+
+  The lab's reading must never stand between a server and a call it would have answered. That
+  would be our failing on its record. Three rules are there for it.
+  - Everything else is the server's to turn down: pattern and format, since a regular expression
+    reads differently in every language, a schema the lab can't follow, and an argument the schema
+    doesn't name, even under `additionalProperties: false`. Some servers take more than their
+    schema says. Every other rule can only move a call towards what the server published, and
+    telling a model to drop an argument can break a call that would have worked. The bench has
+    that case on purpose, a field the schema forgot which the server's error then names, and the
+    first version of this check, which refused it, failed the bench.
+  - A tool's calls are held back twice at most (`gateway.HeldBack`). The third goes as it is, so
+    a schema nothing fits, or one the lab misreads, still gets its tool asked.
+  - Once the server has turned a call to a tool down in its own words, no call to that tool is
+    held back again. What a server says about a call outranks the lab's reading of its schema.
+
+  Whether a model can fix its request from the server's own words is still tested, by every
+  error a schema can't express. This is for MCP servers only. An HTTP API's tools get their
+  schemas from the lab, built out of the description's parameters, and a query parameter is text
+  on the wire whatever its type: `"5"` and `5` are the same request.
+
+  What it costs: results before and after aren't comparable, like any change here, and the
+  direction is known. A server's errors and tries go down by the calls that never fit its schema.
+  The bench gets a little easier for a model that's careless with types, since the lab now
+  catches what the bench's servers used to. The bench picks the model for this harness, so that's
+  the right thing for it to measure. The evaluation's grading code is untouched and its
+  fingerprint is the same. A held-back call isn't a lookup, as a refused one never was.
+- **What's cut says so, and by how much.** The third gap. The limits protect the box and the
+  server. Several of them cut or refused in silence, or with a mark and no number, and a model
+  can't ask for less of something it doesn't know was more. The limits didn't move. What's said
+  about them did.
+  - A program got the first 32 KB of a tool's answer with nothing to say it wasn't whole. One that
+    parsed it as JSON failed on the last line and the model read a parse error. The reply now
+    carries `Cut`, the characters left out, in the SDK the model is shown. And since the model
+    reads only what the program printed, it's told after the run which tools' answers were cut
+    and by how much (`gateway.CutNote`).
+  - An answer with only structured content, too long to hand over, reached the program as
+    nothing at all. Its first part now goes as the text, with `Cut`.
+  - Arguments over 64 KB: "the arguments are too big" now gives their size and the most a call
+    takes.
+  - An answer over 4 MB: the most the lab reads, and the answer's own size when the server gave
+    one (`Content-Length`). The lab doesn't read on to count the rest. That's somebody's
+    bandwidth spent on a number.
+  - A tool's error text, an HTTP error's body, a description and a schema end in `[cut here: N
+    more characters]` when they're cut, where they ended in nothing or in a bare `[…]`.
+  - A program's output: the cell kept the first 64 KB and counted nothing. It counts now, and the
+    model is told how many bytes there were in all beside the 12,000 characters it's shown. The
+    same for standard error and the compiler.
+  - A program whose call was over 128 KB was killed by the cell without a word, which reads to a
+    model as a crash of its own. It's told why. A program over 256 KB is told its size.
+  - A direct call's answer in the evaluation already said how much was cut at 24,000 characters,
+    and counted only its own cut: an answer the gateway had cut at 32 KB first said "8,768 more
+    characters" whatever its length. It counts both.
+  - Every one of these cuts on a character. Some cut on a byte, and could leave half a
+    character at the end.
+
 ## How it gets to the site
 
 Three steps. The first is built. The other two are designed here and built after a first
@@ -1096,8 +1198,11 @@ real run, because the page should be shaped by what the results look like.
 | Between two requests to a server | 300 ms | `MinInterval` |
 | A call's arguments | 64 KB | `MaxArgs` |
 | A tool's answer as the program sees it | 32 KB | `MaxText` |
-| Replies asked of the model in one explore | 12 | `MaxTurns` in `cmd/anchor-lab/main.go` |
+| Replies asked of the model in one explore | 12, and 2 more for each batch of tools after the first, up to 36 | `MaxTurns` in `cmd/anchor-lab/main.go`, `listing.turns` |
+| Tools described in one message, and characters of their descriptions and schemas | 40, 60,000 | `batchTools`, `batchChars` in `agent/agent.go` |
+| One tool's description, and its schema, as the model reads them | 500 and 3,000 characters | `block` in `agent/agent.go` |
 | Tries at one tool | 3 | `Attempts` |
+| Calls to one tool held back because their arguments don't fit its schema, and arguments one of them is told about | 2, 5 | `gateway.HeldBack`, `maxMisfits` |
 | A program's build, and its run | 3 min, 90 s (2 min at most) | `buildLimit`, `JobTimeout`, `maxRunLimit` |
 | A program, and what's kept of its output | 256 KB, 64 KB | `maxSource`, `maxOutput` in `cell.go` |
 | A cell's memory, processes, life | 6 GB, 512, 7 min | `anchor-lab-cell@.service` |
@@ -1220,6 +1325,22 @@ real run, because the page should be shaped by what the results look like.
   publisher's table is what stands behind those four. The final seven-question policy through
   `anchor-lab judge` in one go: the split questions were put to the model with the same prompt by
   a script. And fifteen pictures is fifteen pictures: the lines are first guesses.
+- Run, for the three harness gaps of 13 December 2026: the tests, the quick ones and the ones that
+  compile, and `./build.sh`. The schema reader against 29 schemas and arguments, the ones it
+  leaves to the server among them, and once by hand against the 31 tools Anchor Terminal's own
+  MCP server listed that day: arguments made from each schema fit it, and no arguments at all
+  failed only on what's required. A fake MCP server whose calls are held back, sent on the third
+  try, and sent at once after the server's own error. A fake server with 45 tools through real
+  cells with a scripted model: a tool called before it was described wasn't sent, was described
+  next, and all 45 answered in two replies. A program that printed 100,000 bytes and one whose
+  call was 200,000, compiled and run by the cell's code. The bench's own test is where the first
+  version failed, on a field the schema forgot. It passes now, with the sample set and with the
+  private one in place.
+- Not run, for the same: any of it with a real model, or against a real server, or on the box. So
+  it isn't known how often a real model's calls are held back, whether a model that reads "not
+  sent" fixes its arguments or gives the tool up, or what a server of 200 tools costs in time
+  now that all of them are tried. `run.end` carries `unfit` and a batched run writes
+  `explore.batches`, so the first runs on the box will say.
 - Not run: the units on a real machine, and `explore` with a real model against a real server. The
   first run on the box is the test of both. The likeliest thing to need a change is the cell
   unit's system call filter, which fails closed: a cell that can't build says so in the journal.
@@ -1247,6 +1368,14 @@ real run, because the page should be shaped by what the results look like.
   on the router or the switch that doesn't depend on the box is still to do.
 - **How long transcripts are kept** on the box, and whether a sample is read by a person or a
   frontier model each week.
+- **The rest of the harness list.** What the 75 turned up and this didn't fix. Once a conversation
+  outgrows the context, the place it's cut moves every reply, so the model server's prompt cache
+  is lost every reply. A model call that fails restarts the question from nothing. Nothing but
+  systemd stops two harnesses writing the same state. The model isn't told a program's exit
+  code, and one the cell couldn't read is written as -1. In the evaluation's either mode, a tool
+  whose schema is over 3,000 bytes is offered with an empty one. And two things nobody has looked
+  at: a tool's answer that imitates the harness's own marks (`[cut here: …]`, `## name
+  [callable]`), and what a schema loses when it's handed to a model server as a tool.
 - **HTTP APIs, the rest.** The first item of this list is from before the lab could test one. It
   now reads an OpenAPI document in JSON or YAML and sends GET requests with path and query
   parameters (Decisions, "A plain HTTP API is tested the way an MCP server is" and "The harness

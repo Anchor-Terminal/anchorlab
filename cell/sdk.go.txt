@@ -17,6 +17,7 @@ type Result struct {
 	Data  json.RawMessage `json:"data,omitempty"`  // its structured content, when it sent any
 	Error string          `json:"error,omitempty"` // why it failed, in words
 	Ms    int             `json:"ms"`              // how long the call took
+	Cut   int             `json:"cut,omitempty"`   // when Text is only the first part of a long answer: how many characters are missing
 }
 
 var (

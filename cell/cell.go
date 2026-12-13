@@ -13,6 +13,9 @@
 //	harness → cell   {"op":"result","id":1,"reply":{...}}
 //	cell → harness   {"op":"done","exit":0,"stdout":"...","stderr":"...","ms":840}
 //
+// Output over what a cell keeps comes with truncated, and with stdoutBytes or stderrBytes: how much
+// the program wrote in all.
+//
 // Serve is the cell's half (`anchor-lab cell`, started by systemd for each connection). Run is the
 // harness's, and it trusts nothing the other end says: every line is size-capped and checked.
 package cell
@@ -29,9 +32,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 )
 
 //go:embed sdk.go.txt
@@ -65,7 +70,10 @@ type msg struct {
 	Stdout    string          `json:"stdout,omitempty"`
 	Stderr    string          `json:"stderr,omitempty"`
 	Truncated bool            `json:"truncated,omitempty"`
-	Error     string          `json:"error,omitempty"`
+	// how many bytes were written in all, when more were written than were kept
+	StdoutBytes int    `json:"stdoutBytes,omitempty"`
+	StderrBytes int    `json:"stderrBytes,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 
 // ---- the cell's half ----
@@ -94,7 +102,7 @@ func Serve(conn io.ReadWriter, o ServeOptions) error {
 		return err
 	}
 	if job.Op != "job" || job.Source == "" || len(job.Source) > maxSource {
-		return send(msg{Op: "done", Exit: -1, Error: "not a job, or the program is over 256 KB"})
+		return send(msg{Op: "done", Exit: -1, Error: fmt.Sprintf("not a job, or the program is over %d bytes", maxSource)})
 	}
 	work, err := os.MkdirTemp(o.WorkRoot, "job-")
 	if err != nil {
@@ -136,7 +144,7 @@ func Serve(conn io.ReadWriter, o ServeOptions) error {
 	build.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	build.Cancel = func() error { return syscall.Kill(-build.Process.Pid, syscall.SIGKILL) }
 	berr := build.Run()
-	if err := send(msg{Op: "build", OK: berr == nil, Ms: int(time.Since(start).Milliseconds()), Stderr: diag.String(), Truncated: diag.cut}); err != nil || berr != nil {
+	if err := send(msg{Op: "build", OK: berr == nil, Ms: int(time.Since(start).Milliseconds()), Stderr: diag.String(), Truncated: diag.cut, StderrBytes: diag.over()}); err != nil || berr != nil {
 		if berr != nil && err == nil {
 			return send(msg{Op: "done", Exit: -1, Error: "the program didn't compile"})
 		}
@@ -174,7 +182,8 @@ func Serve(conn io.ReadWriter, o ServeOptions) error {
 	reqW.Close()
 	repR.Close()
 	relayed := make(chan struct{})
-	go func() { // each call the program makes goes to the harness, and its reply back
+	stopped := "" // why the cell stopped the program, when it did: read once relayed is closed
+	go func() {   // each call the program makes goes to the harness, and its reply back
 		defer close(relayed)
 		defer repW.Close()
 		pr := bufio.NewReaderSize(reqR, 64<<10)
@@ -182,7 +191,10 @@ func Serve(conn io.ReadWriter, o ServeOptions) error {
 			line, err := readLine(pr, maxRequest)
 			if err != nil {
 				if errors.Is(err, errTooLong) {
-					rcancel() // a program that sends more than a call's worth is stopped
+					// a program that sends more than a call's worth is stopped, and told why: a
+					// program killed with no reason given reads to the model as a crash of its own
+					stopped = fmt.Sprintf("The lab stopped the program: one call (the tool's name and its arguments, as JSON) was over %d bytes, the most a cell passes on.", maxRequest)
+					rcancel()
 				}
 				return
 			}
@@ -191,6 +203,7 @@ func Serve(conn io.ReadWriter, o ServeOptions) error {
 				Args json.RawMessage `json:"args"`
 			}
 			if json.Unmarshal(line, &call) != nil {
+				stopped = "The lab stopped the program: what it wrote for a call wasn't a call. Only tool.Call may write there."
 				rcancel()
 				return
 			}
@@ -221,7 +234,7 @@ func Serve(conn io.ReadWriter, o ServeOptions) error {
 		}
 	}
 	return send(msg{Op: "done", Exit: exit, TimedOut: rctx.Err() == context.DeadlineExceeded, Stdout: stdout.String(), Stderr: stderr.String(),
-		Truncated: stdout.cut || stderr.cut, Ms: int(time.Since(start).Milliseconds())})
+		Truncated: stdout.cut || stderr.cut, StdoutBytes: stdout.over(), StderrBytes: stderr.over(), Error: stopped, Ms: int(time.Since(start).Milliseconds())})
 }
 
 // ---- the harness's half ----
@@ -238,6 +251,9 @@ type Outcome struct {
 	Truncated bool
 	RunMs     int
 	Calls     int
+	// How many bytes the compiler and the program wrote in all, as the cell counted them: more than
+	// BuildErr, Stdout or Stderr hold when the cell kept only the first part (maxDiag, maxOutput)
+	BuildErrBytes, StdoutBytes, StderrBytes int
 }
 
 // ErrProgram is a run the program itself broke the cell's rules in: a program too big, a call
@@ -250,7 +266,7 @@ var ErrProgram = errors.New("the program broke the cell's rules")
 func Run(ctx context.Context, conn io.ReadWriteCloser, source string, timeout time.Duration, onCall func(tool string, args json.RawMessage) any) (Outcome, error) {
 	var out Outcome
 	if len(source) > maxSource {
-		return out, fmt.Errorf("%w: the program is over 256 KB", ErrProgram)
+		return out, fmt.Errorf("%w: the program is %d bytes, and a cell takes %d at most", ErrProgram, len(source), maxSource)
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
@@ -278,10 +294,11 @@ func Run(ctx context.Context, conn io.ReadWriteCloser, source string, timeout ti
 		switch m.Op {
 		case "build":
 			out.Built, out.BuildMs, out.BuildErr = m.OK, m.Ms, clip(m.Stderr, maxDiag)
+			out.BuildErrBytes = max(m.StderrBytes, len(out.BuildErr))
 		case "call":
 			out.Calls++
 			if len(m.Tool) > 256 {
-				return out, fmt.Errorf("%w: a tool name over 256 characters", ErrProgram)
+				return out, fmt.Errorf("%w: a tool name of %d bytes, and 256 is the most", ErrProgram, len(m.Tool))
 			}
 			if m.ID != out.Calls {
 				return out, errors.New("cell: a call out of order")
@@ -296,8 +313,13 @@ func Run(ctx context.Context, conn io.ReadWriteCloser, source string, timeout ti
 		case "done":
 			out.Exit, out.TimedOut, out.RunMs, out.Truncated = m.Exit, m.TimedOut, m.Ms, m.Truncated
 			out.Stdout, out.Stderr = clip(m.Stdout, maxOutput), clip(m.Stderr, maxOutput)
-			if m.Error != "" && out.Stderr == "" {
-				out.Stderr = clip(m.Error, 600)
+			// the cell's count is only ever used to say how much is missing, and is never less
+			// than what came
+			out.StdoutBytes, out.StderrBytes = max(m.StdoutBytes, len(out.Stdout)), max(m.StderrBytes, len(out.Stderr))
+			if m.Error != "" {
+				// why the cell stopped the program, or couldn't run it: after whatever the
+				// program wrote itself
+				out.Stderr = strings.TrimSpace(out.Stderr + "\n" + clip(m.Error, 600))
 			}
 			return out, nil
 		default:
@@ -341,17 +363,31 @@ func readMsg(r *bufio.Reader) (msg, error) {
 	return m, nil
 }
 
-// capped keeps the first max bytes written to it and counts nothing more.
+// capped keeps the first max bytes written to it, and counts the rest.
 type capped struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
 	max int
 	cut bool
+	n   int // bytes written in all
+}
+
+// over is how many bytes were written in all, when that's more than were kept, and 0 otherwise.
+func (c *capped) over() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.cut {
+		return 0
+	}
+	return c.n
 }
 
 func (c *capped) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.n += len(p); c.n < 0 {
+		c.n = 1 << 62 // a program that wrote more than can be counted
+	}
 	if room := c.max - c.buf.Len(); room > 0 {
 		if len(p) > room {
 			c.buf.Write(p[:room])
@@ -376,4 +412,26 @@ func clip(s string, n int) string {
 		return s
 	}
 	return s[:n]
+}
+
+// Shown is something a job wrote, as the model reads it under lead ("The program printed"): all
+// of it when it's no more than n characters, and otherwise its first n under a line that says how
+// many bytes were written in all (total, the cell's count), so what was cut is never cut in silence.
+func Shown(lead, kept string, total, n int) string {
+	total = max(total, len(kept))
+	head, cut := kept, false
+	if len(kept) > n {
+		seen := 0
+		for i := range kept {
+			if seen == n {
+				head, cut = kept[:i], true
+				break
+			}
+			seen++
+		}
+	}
+	if !cut && total == len(kept) {
+		return lead + ":\n" + kept + "\n"
+	}
+	return fmt.Sprintf("%s (%d bytes in all, and this is the first %d characters):\n%s\n[cut here]\n", lead, total, utf8.RuneCountInString(head), head)
 }

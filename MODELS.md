@@ -434,6 +434,11 @@ can't start.
   llama-judge` says why: its flags were checked against llama.cpp at commit 441c230 (December
   2026), and an older build may not know one of them or the model (`./deploy.sh -llama` brings
   llama.cpp up to date).
+- **The judge is up and every picture is refused with HTTP 400.** `models/install.sh` asks it about
+  a plain picture and prints what the server said. "number of media markers in the prompt (0)
+  does not match number of media files (1)" is llama.cpp from 4 to 6 December 2026, which loses
+  the picture in Shieldstral's template (DESIGN.md, "The judge is asked about a picture when it's
+  set up"): `./deploy.sh -llama`.
 - **The harness says the model isn't answering.** `ANCHOR_LAB_MODEL_URL` must be
   `http://127.0.0.1:8080/v1`. llama-server's own default port is 9931, so the unit sets 8080.
 - **The model's name isn't known.** The name in `ANCHOR_LAB_MODEL` must be a section of

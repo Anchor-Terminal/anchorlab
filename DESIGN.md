@@ -1198,6 +1198,20 @@ small, they use the standard library only, and they treat everything above as da
   - Every one of these cuts on a character. Some cut on a byte, and could leave half a
     character at the end.
 
+- **A run makes at least five calls the server answers, so a small server is timed (14 December
+  2026).** The site scores Performance from a run with three calls or more, and the model calls
+  each tool until it answers. A server of two tools that both answer at once, letme for one, made
+  two calls a run and never got a Performance score, however often the box tested it. Vlad, on
+  letme's page: "why is this lab pending, the lab is mostly not busy now". Once the model is done,
+  `timeMore` calls each tool that answered without an error again, with the arguments that
+  worked, in turn, until the run has five calls the server was sent, and stops at the first that
+  doesn't answer. Only tools that change nothing: a change tool isn't called again even in the dry
+  run it declares. The extra calls are in the journal as calls, and `explore.timed` says how many.
+  They count in the result like the model's, which is what they are (calls the server answered,
+  timed by the gateway), and they make nothing look more broken or more working than it is: a
+  tool already counted as answering is the only one called again. Rejected: pooling calls across
+  runs on the site, which would put a month-old latency beside today's.
+
 ## How it gets to the site
 
 Three steps. The first is built. The other two are designed here and built after a first
@@ -1453,3 +1467,7 @@ real run, because the page should be shaped by what the results look like.
   to use. Header parameters. A description split over several files. A way to test a POST that
   only reads, such as a search, without sending one that writes: 395 of those 4,103 have no GET
   operation at all. And an API with no description, where the model would have to read the docs.
+- Run, for the timing calls of 14 December 2026: the tests, the quick ones and the ones that
+  compile. The end-to-end run now makes one more call (echo, again) and the API run two more, and
+  the tool that deletes is still never called. Not run: on the box, so how much time five calls
+  add to a slow server isn't known yet.

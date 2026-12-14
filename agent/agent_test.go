@@ -111,7 +111,8 @@ func TestExploreEndToEnd(t *testing.T) {
 	if c.Task != "connect" || c.Status != "ok" || c.Tools != 4 || c.ToolsRefused != 1 || c.Protocol != "2025-06-18" || c.SchemaBytes == 0 {
 		t.Errorf("connect: %+v", c)
 	}
-	if e.Task != "explore" || e.Outcome != "success" || e.Calls != 4 || e.Errors != 1 || e.ToolsTried != 3 || e.ToolsOK != 3 || e.ToolsRefused != 1 || e.Turns != 2 || e.Builds != 2 || e.BuildFails != 0 || e.Model != "scripted" {
+	// four calls the model made, and one more to time: echo again, with what worked (timeMore)
+	if e.Task != "explore" || e.Outcome != "success" || e.Calls != 5 || e.Errors != 1 || e.ToolsTried != 3 || e.ToolsOK != 3 || e.ToolsRefused != 1 || e.Turns != 2 || e.Builds != 2 || e.BuildFails != 0 || e.Model != "scripted" {
 		t.Errorf("explore: %+v", e)
 	}
 	// the cost: two replies of 100 prompt and 50 output tokens each (the scripted model's), and the
@@ -129,6 +130,9 @@ func TestExploreEndToEnd(t *testing.T) {
 	// the call the lab held back was never the server's to answer: one call, right the first time
 	if p := per["count"]; p.Calls != 1 || p.OK != 1 || p.Errors != 0 || p.FirstOK != 1 || p.Refusals != 0 || hits["count"] != 1 {
 		t.Errorf("count: %+v, reached the server %d times", p, hits["count"])
+	}
+	if p := per["echo"]; p.Calls != 2 || p.OK != 2 || hits["echo"] != 2 {
+		t.Errorf("echo, called again to time it: %+v, reached the server %d times", p, hits["echo"])
 	}
 	if p := per["delete_all"]; !p.Refused || p.Calls != 0 || p.Refusals != 1 || hits["delete_all"] != 0 {
 		t.Errorf("delete_all: %+v, reached the server %d times", p, hits["delete_all"])
@@ -150,7 +154,7 @@ func TestExploreEndToEnd(t *testing.T) {
 		json.Unmarshal([]byte(line), &ev)
 		events = append(events, strings.TrimSpace(ev.Ev+" "+ev.Tool+" "+ev.Status))
 	}
-	want := "run.start|connect.ok|model.turn|call echo ok|call lookup tool_error|call count unfit|call delete_all refused|program|model.turn|call lookup ok|call count ok|program|run.end"
+	want := "run.start|connect.ok|model.turn|call echo ok|call lookup tool_error|call count unfit|call delete_all refused|program|model.turn|call lookup ok|call count ok|program|call echo ok|explore.timed|run.end"
 	if got := strings.Join(events, "|"); got != want {
 		t.Errorf("events:\n got %s\nwant %s", got, want)
 	}

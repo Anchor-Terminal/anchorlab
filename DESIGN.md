@@ -1025,6 +1025,40 @@ small, they use the standard library only, and they treat everything above as da
   than yes or no gives the site an error, and the site keeps the upload waiting. And a yes is a
   classifier's yes, not a promise: the site keeps the means to take a picture down, and to see
   what was refused and why.
+- **A picture with no verdict says why.** The first logo the site sent went to the box 24 times
+  in four hours and got no verdict each time, and nothing on either side said why. The box
+  answered 503 with one sentence for every way the model can fail to answer, the site kept only
+  the 503, and the count on the admin page said "24 no verdict". Vlad, 14 December 2026: "no
+  verdict went up by one 24 times can you check that we have everything there, you can open up
+  an url through admin to test and i'll deploy both the lab and the site and then you can run it
+  from here". The judge had never run on the box (see "What was run, and what wasn't"), and
+  finding out why it didn't meant logging in to it.
+
+  Now the box says which way, in a word from a fixed list beside the sentence (`judge.Why`):
+  nothing running where the model server should be, a server still loading its model, one that
+  stopped part way, one that ran out of time, one that turned the question down (with its HTTP
+  status and llama.cpp's own word for the kind of error, never its sentence), and an answer that
+  isn't yes or no. `GET /v1/judge` carries the model server's state, the latest picture that got
+  no verdict, and what the installer found when it set the judge up.
+
+  That last part is a file. The stats service can't ask systemd how another service is, and
+  shouldn't be able to: it's the one service here that answers the network. So
+  `models/install.sh`, which runs as root on every deploy, waits up to two minutes for the judge
+  to answer and writes down what it saw (`/etc/anchor-lab/judge.json`, `stats.JudgeSetup`):
+  whether the model's files are there, llama.cpp's build number and commit, and systemd's own
+  words and numbers for the service (its state, its result, what the server exited with, how
+  many times it was started again). The stats service reads it field by field and passes on only
+  numbers and words of that shape. It's a little old by the time anyone reads it, which is why
+  it carries its time and why the live state is beside it. The log's lines don't leave the box:
+  the installer prints the last 20 to the terminal of whoever deployed.
+
+  A picture sent with `test` is judged like any other and counted nowhere, so trying the judge
+  from the site doesn't put pictures nobody uploaded into the count of pictures judged.
+
+  And the judge's server gets `--threads-http 4`. Left to itself llama.cpp's server keeps one
+  HTTP thread for every hardware thread but one (`server-http.cpp`), which is 31 on this box
+  against a unit that allows 64 tasks. Its flags had only been run on a machine with two cores.
+  That's read from llama.cpp's code and not known to be what stopped it.
 - **The box counts what it judged.** Vlad: "i also need stats from the box on images that have
   been tested and found out to be good and not good". The stats (`anchor-lab-stats/1`) carry one
   more field, `judged`: pictures passed, refused, and asked about with no verdict, in all and for
@@ -1188,6 +1222,15 @@ real run, because the page should be shaped by what the results look like.
   - Not run: the hard set by any model on the box, or any hosted model inside the harness, which
     refuses a model that isn't on this machine. Until the box has run it, the hard set's
     difficulty for a local model is a guess.
+- Run, for a picture with no verdict saying why (14 December 2026): the tests. A stand-in model
+  server that loads, refuses, drops the connection, takes too long and answers something else,
+  each read back as its own word. The route with a model that turns a question down: the 503
+  carries the sentence, the word and the status, signed, the status says how the judge is with
+  the last miss and the installer's file, and a test picture changes no count. The installer's
+  new lines were run against stand-ins for systemctl, curl and journalctl, with a judge that
+  keeps dying: they stopped waiting after its second death, printed its state and its log, and
+  wrote a file the service reads. Not run: any of it on the box, which is where the judge has
+  yet to answer once. Why it doesn't isn't known as this is written.
 - Run, for the judge, on 12 December 2026: the real model, through llama.cpp's server built from
   its source (commit 441c230) on a two-core machine with no GPU, with the Q4_K_M build of the same
   conversion and the pinned `mmproj-F16.gguf`. The box gets Q8_0. Fifteen pictures drawn for it,

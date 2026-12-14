@@ -8,6 +8,10 @@
 # else of ours, and reaches no network. The pictures it is shown are strangers' pictures, re-encoded
 # by the site: nothing here trusts them.
 # Installed by models/install.sh, once the model is downloaded (models/fetch.sh shieldstral-1.0-3b).
+#
+# --threads-http 4: left to itself the server keeps one HTTP thread for every hardware thread but
+# one, 31 on this box, for a server that's asked about one picture at a time, and TasksMax below
+# counts threads.
 [Unit]
 Description=llama.cpp server for the lab's judge of pictures
 After=network.target
@@ -15,7 +19,7 @@ After=network.target
 [Service]
 User=llama
 Group=llama
-ExecStart=/usr/local/bin/llama-server -m @MODELS@/mistral/shieldstral-1.0-3b/Shieldstral-1.0-3B-Q8_0.gguf --mmproj @MODELS@/mistral/shieldstral-1.0-3b/mmproj-F16.gguf --alias shieldstral-1.0-3b -ngl 0 --device none --no-mmproj-offload -c 8192 -np 1 -t 8 --host 127.0.0.1 --port 8081 --no-webui
+ExecStart=/usr/local/bin/llama-server -m @MODELS@/mistral/shieldstral-1.0-3b/Shieldstral-1.0-3B-Q8_0.gguf --mmproj @MODELS@/mistral/shieldstral-1.0-3b/mmproj-F16.gguf --alias shieldstral-1.0-3b -ngl 0 --device none --no-mmproj-offload -c 8192 -np 1 -t 8 --threads-http 4 --host 127.0.0.1 --port 8081 --no-webui
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=30

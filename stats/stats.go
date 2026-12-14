@@ -712,6 +712,8 @@ type Server struct {
 	judgeOnce sync.Once
 	judging   chan struct{}
 	countOnce sync.Once
+	missMu    sync.Mutex
+	miss      *JudgeMiss // the latest picture that got no verdict (judge.go)
 }
 
 // boxFingerprint is the fingerprint of the box's public key, "" when install.sh hasn't made it.

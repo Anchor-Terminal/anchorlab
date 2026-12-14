@@ -94,6 +94,42 @@ if [ "$have" = 1 ]; then
     fi
 fi
 
+# How the judge is, a little after it was started: said below, and written down for the stats
+# service (stats.JudgeSetup in stats/judge.go), which can't ask systemd anything itself. The site's
+# admin page reads it from there, so why a picture got no verdict can be seen without logging in
+# here. Numbers and systemd's own fixed words, nothing else.
+judge_prop() { { systemctl show -p "$1" --value llama-judge.service 2>/dev/null || true; } | head -n1; }
+judge_health() { # up, loading or down
+    case "$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1:8081/health 2>/dev/null)" in
+        200) echo up ;; 503) echo loading ;; *) echo down ;;
+    esac
+}
+health="down"
+if [ "$have" = 1 ]; then
+    # the model takes a moment to load: wait for it, two minutes at most, and stop sooner when the
+    # server has died twice, which is a server that won't start
+    died0="$(judge_prop NRestarts)"; case "$died0" in *[!0-9]*|"") died0=0 ;; esac
+    for _ in $(seq 1 60); do
+        health="$(judge_health)"
+        [ "$health" = up ] && break
+        died="$(judge_prop NRestarts)"; case "$died" in *[!0-9]*|"") died=0 ;; esac
+        [ $((died - died0)) -ge 2 ] && break
+        [ "$(judge_prop ActiveState)" = failed ] && break
+        sleep 2
+    done
+fi
+if [ -d /etc/anchor-lab ] && getent group anchorlab >/dev/null; then
+    word() { case "$1" in *[!a-z-]*|"") echo "" ;; *) echo "$1" ;; esac; }
+    num() { case "$1" in *[!0-9]*|"") echo 0 ;; *) echo "$1" ;; esac; }
+    ver="$({ /usr/local/bin/llama-server --version 2>&1 || true; } | sed -n 's/^version: \([0-9]\{1,9\}\) (\([0-9a-f]\{4,40\}\)).*/\1 \2/p' | head -n1)"
+    printf '{"v":"anchor-lab-judge-setup/1","at":"%s","model":%s,"llama":%s,"commit":"%s","unit":"%s","sub":"%s","result":"%s","status":%s,"restarts":%s,"health":"%s"}\n' \
+        "$(date -u +%FT%TZ)" "$([ "$have" = 1 ] && echo true || echo false)" "$(num "${ver%% *}")" "$(case "${ver##* }" in *[!0-9a-f]*) ;; *) echo "${ver##* }" ;; esac)" \
+        "$(word "$(judge_prop ActiveState)")" "$(word "$(judge_prop SubState)")" "$(word "$(judge_prop Result)")" \
+        "$(num "$(judge_prop ExecMainStatus)")" "$(num "$(judge_prop NRestarts)")" "$health" > /etc/anchor-lab/judge.json.new
+    chown root:anchorlab /etc/anchor-lab/judge.json.new && chmod 0640 /etc/anchor-lab/judge.json.new
+    mv -f /etc/anchor-lab/judge.json.new /etc/anchor-lab/judge.json
+fi
+
 echo
 echo "llama-server: $(/usr/local/bin/llama-server --version 2>&1 | head -n1), $restarted"
 echo "  models: $MODELS, presets: /etc/llama/models.ini (from ${presets#$here/../})"
@@ -103,5 +139,16 @@ while read -r path; do [ -f "$path" ] || missing="$missing $(basename "$path")";
 echo "  the list: curl -s http://127.0.0.1:8080/models"
 echo "  follow it: journalctl -u llama-server -f"
 echo "the judge (llama-judge.service, 127.0.0.1:8081): $judge"
+if [ "$have" = 1 ]; then
+    case "$health" in
+        up) echo "  it answers" ;;
+        loading) echo "  its model was still loading after two minutes: curl -s http://127.0.0.1:8081/health says when it's in" ;;
+        *)
+            echo "  it isn't answering. systemd says $(judge_prop ActiveState) ($(judge_prop SubState)), result $(judge_prop Result), exit status $(judge_prop ExecMainStatus), started again $(judge_prop NRestarts) times. Its last lines:"
+            { journalctl -u llama-judge.service -n 20 --no-pager -o cat 2>/dev/null || true; } | sed 's/^/    /'
+            echo "  an argument it doesn't know, or a model it can't load, means llama.cpp here is older than the judge needs: ./deploy.sh -llama (MODELS.md, \"When it doesn't work\")"
+            ;;
+    esac
+fi
 echo "  try it: anchor-lab judge -scores some-picture.png"
 [ -z "$reader" ] || echo "  added $reader to the systemd-journal group: log in again, and that needs no sudo"

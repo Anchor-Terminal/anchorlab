@@ -394,9 +394,12 @@ sudo MODELS=/srv/models bash models/install.sh
 ```
 
 The second line starts `llama-judge.service`: a second `llama-server`, on `127.0.0.1:8081`, with
-this one model and its `--mmproj` file, one request at a time. It runs on the processor (`-ngl 0`,
+this one model and its `--mmproj` file, one request at a time. It then waits up to two minutes for
+the server to answer, says how it is, and when it isn't answering prints what systemd says of it
+and its last 20 log lines. It runs on the processor (`-ngl 0`,
 `--device none`, `--no-mmproj-offload`, and no device from `/dev` in its sandbox) and never on the
-GPU. The router keeps one model loaded and
+GPU. `--threads-http 4` because the server otherwise keeps an HTTP thread for every hardware
+thread but one, 31 on this box, to be asked about one picture at a time. The router keeps one model loaded and
 unloads it for the next, so a picture judged through it would throw out the model an evaluation is
 in the middle of using; and a process that reads strangers' pictures gets no GPU driver to talk
 to. It has no preset in `models/presets.ini` on purpose, so the router doesn't serve it and
@@ -422,11 +425,15 @@ can't start.
 - **`vulkaninfo` shows llvmpipe and no Radeon.** The firmware or Mesa is missing or old: section 1.
 - **Out of device memory on load.** The GTT parameters didn't take (`cat /proc/cmdline`), or
   another model is still loaded. `curl -s http://127.0.0.1:8080/models` says what's loaded.
-- **`anchor-lab judge` says the judge's model isn't answering.** `systemctl status llama-judge`.
-  It isn't there until the model's two files are down and `models/install.sh` has run since. If
-  it's there and won't start, `journalctl -u llama-judge` says why: its flags were checked against
-  llama.cpp at commit 441c230 (December 2026), and an older build may not know one of them
-  (`./deploy.sh -llama` brings llama.cpp up to date).
+- **`anchor-lab judge` says the judge's model isn't answering,** or the site's uploads get no
+  verdict. The sentence says which way: its server isn't running, is still loading, stopped part
+  way, took too long, or turned the question down. `models/install.sh` (and so `./deploy.sh`)
+  says how the judge is each time it runs and prints its log when it isn't up, and the site's
+  admin page shows the same from `GET /v1/judge`. It isn't there until the model's two files are
+  down and `models/install.sh` has run since. If it's there and won't start, `journalctl -u
+  llama-judge` says why: its flags were checked against llama.cpp at commit 441c230 (December
+  2026), and an older build may not know one of them or the model (`./deploy.sh -llama` brings
+  llama.cpp up to date).
 - **The harness says the model isn't answering.** `ANCHOR_LAB_MODEL_URL` must be
   `http://127.0.0.1:8080/v1`. llama-server's own default port is 9931, so the unit sets 8080.
 - **The model's name isn't known.** The name in `ANCHOR_LAB_MODEL` must be a section of

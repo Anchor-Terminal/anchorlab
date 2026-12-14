@@ -499,6 +499,7 @@ func (o Options) runProgram(ctx context.Context, run, at, code string, sess *gat
 		}
 		return sess.CallTool(ctx, tool, args)
 	}
+	before := len(sess.Calls())
 	res, err := cell.Run(ctx, conn, code, o.JobTimeout, call)
 	if errors.Is(err, cell.ErrProgram) {
 		// the program broke the cell's rules: the model's doing, told to it like a build error
@@ -542,18 +543,21 @@ func (o Options) runProgram(ctx context.Context, run, at, code string, sess *gat
 	var obs strings.Builder
 	switch {
 	case !res.Built:
-		fmt.Fprintf(&obs, "The program didn't compile:\n%s\n", clip(res.BuildErr, 8000))
+		obs.WriteString(cell.Shown("The program didn't compile. The compiler said", res.BuildErr, res.BuildErrBytes, 8000))
 	default:
 		if repaired {
 			obs.WriteString("(Something imported or declared and never used was taken out so the program would compile.)\n")
 		}
-		fmt.Fprintf(&obs, "The program printed:\n%s\n", clip(res.Stdout, 12000))
+		obs.WriteString(cell.Shown("The program printed", res.Stdout, res.StdoutBytes, 12000))
 		if res.Stderr != "" {
-			fmt.Fprintf(&obs, "and on standard error:\n%s\n", clip(res.Stderr, 3000))
+			obs.WriteString(cell.Shown("and on standard error", res.Stderr, res.StderrBytes, 3000))
 		}
 		if res.TimedOut {
-			obs.WriteString("It was stopped for running too long.\n")
+			fmt.Fprintf(&obs, "It was stopped for running longer than %s.\n", o.JobTimeout)
 		}
+		// an answer the gateway cut on its way to the program: the program can't tell from the
+		// text, and the model only reads what the program printed
+		obs.WriteString(gateway.CutNote(sess.Calls()[before:], sess.Limits.MaxText))
 	}
 	return obs.String(), true
 }
@@ -672,12 +676,8 @@ func describe(tools []gateway.Tool) string {
 	return b.String()
 }
 
-func clip(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + " […]"
-}
+// clip is s cut to n characters, saying how many more there were.
+func clip(s string, n int) string { return gateway.Short(s, n) }
 
 // ---- scores
 

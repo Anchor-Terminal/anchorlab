@@ -48,7 +48,10 @@ go test ./...          # also compiles and runs real programs in the cell's code
    `gateway/gateway.go`) isn't either. Anchor Terminal's own `/mcp` marks all 23 of its tools: the
    lab would call the 13 read-only ones and leave the 10 that post, file, send or edit.
 2. The model reads the tool list and replies with a Go program. The program can do one thing to
-   the outside world: `tool.Call(name, args)`, which goes down a pipe to the harness.
+   the outside world: `tool.Call(name, args)`, which goes down a pipe to the harness. A list too
+   long for one message (over 40 tools, or 60,000 characters of descriptions and schemas) is
+   described a batch at a time, the tools the lab will call only, and a tool is called once it has
+   been described.
 3. The program is built and run in a cell: a systemd unit started for that one job, as a user made
    for it, with no network at all (not even loopback), the system read-only, and limits on memory,
    processes and time. The harness can't pass the cell an option, so a harness that's been talked
@@ -59,9 +62,15 @@ go test ./...          # also compiles and runs real programs in the cell's code
    (`"_meta": {"anchorterminal.com/dryRun": true}` and a boolean `dryRun` argument), and then always
    with `dryRun: true`, set by the gateway. A server that answers two calls with 401
    or 403 and nothing else gets no more calls that run: it wants a key, which the lab doesn't have,
-   and its result says so (`auth`) rather than counting against the model.
-5. What the program printed goes back to the model, up to six replies. The outcome is arithmetic
-   over the gateway's counts, never the model's opinion.
+   and its result says so (`auth`) rather than counting against the model. A call whose arguments
+   don't fit the tool's own input schema is held back, and the program is told which arguments and
+   why. That's the model's mistake, so it isn't a try and isn't an error on the server's record.
+   It happens twice a tool at most, and never after the server has turned a call to that tool
+   down in its own words.
+5. What the program printed goes back to the model, up to 12 replies, and more for a server
+   described in batches. Whatever was cut for its size on the way, a tool's answer or the
+   program's output, says how much there was. The outcome is arithmetic over the gateway's
+   counts, never the model's opinion.
 
 Everything is written down as it happens. Only numbers and words from fixed lists leave the box: no
 tool description, no error message and nothing a model wrote. The transcripts stay on the box for a

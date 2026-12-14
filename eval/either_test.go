@@ -235,3 +235,17 @@ func TestEitherHintsAProgram(t *testing.T) {
 		t.Errorf("the hint came %d times, want once", n)
 	}
 }
+
+// The count at a cut is of everything the model didn't get: what's cut here, and what the gateway
+// had already left out before the answer reached the harness.
+func TestNativeAnswerCountsEveryCut(t *testing.T) {
+	if got := nativeAnswer(gateway.Reply{OK: true, Text: strings.Repeat("é", nativeClip+10), Cut: 500}); !strings.HasSuffix(got, "é\n[cut here: 510 more characters]") {
+		t.Errorf("an answer cut twice: %q", got[len(got)-60:])
+	}
+	if got := nativeAnswer(gateway.Reply{OK: true, Text: "short", Cut: 7}); got != "short\n[cut here: 7 more characters]" {
+		t.Errorf("an answer the gateway cut: %q", got)
+	}
+	if got := nativeAnswer(gateway.Reply{OK: true, Text: "short"}); got != "short" {
+		t.Errorf("an answer that's whole: %q", got)
+	}
+}

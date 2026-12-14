@@ -23,9 +23,11 @@ import (
 	_ "image/png"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -52,6 +54,9 @@ type Request struct {
 	ID     string `json:"id"`     // the site's own name for the upload, sent back as it came
 	Policy string `json:"policy"` // one of Policies' names
 	Image  string `json:"image"`  // a PNG or JPEG, in base64
+	// Test marks a picture sent to try the judge, not one a person uploaded: it's judged the same
+	// way and counted nowhere (stats.Judged)
+	Test bool `json:"test,omitempty"`
 }
 
 // Verdict is the answer: numbers, and words from fixed lists.
@@ -126,6 +131,71 @@ var (
 	ErrAnswer  = errors.New("the judge's model didn't answer yes or no")
 )
 
+// The ways the model doesn't answer, each an ErrModel that says which. They're told apart
+// because they're mended apart: a server that isn't running, one still loading its model, one
+// that broke off part way, one that ran out of time, and one that turned the question down.
+var (
+	ErrDown    = fmt.Errorf("%w: its server isn't running", ErrModel)
+	ErrLoading = fmt.Errorf("%w: its server is still loading it", ErrModel)
+	ErrDropped = fmt.Errorf("%w: its server stopped part way through", ErrModel)
+	ErrSlow    = fmt.Errorf("%w: it took too long", ErrModel)
+	ErrRefused = fmt.Errorf("%w: its server turned the question down", ErrModel)
+)
+
+// Why a picture got no verdict, as one word from a fixed list: what the box tells the site
+// beside the sentence, and what the site keeps.
+const (
+	WhyDown    = "down"    // nothing answers where the judge's model server should be
+	WhyLoading = "loading" // the server is there, and still loading its model
+	WhyDropped = "dropped" // it took the question and the connection ended before an answer
+	WhySlow    = "slow"    // no answer in the time a picture gets
+	WhyRefused = "refused" // it answered the question with an error of its own
+	WhyAnswer  = "answer"  // it answered, and not with yes or no
+	WhyBusy    = "busy"    // another picture was being judged
+)
+
+// Refused is ErrRefused with what the model server said about it: its HTTP status, and the kind
+// of error when that's one of the words llama.cpp's server has for them.
+type Refused struct {
+	HTTP int
+	Kind string
+}
+
+func (r *Refused) Error() string {
+	if r.Kind != "" {
+		return fmt.Sprintf("%s (HTTP %d, %s)", ErrRefused, r.HTTP, r.Kind)
+	}
+	return fmt.Sprintf("%s (HTTP %d)", ErrRefused, r.HTTP)
+}
+func (r *Refused) Unwrap() error { return ErrRefused }
+
+// Why says which of the fixed words an error from Judge is, and the model server's HTTP status
+// when it gave one. Empty for an error that isn't about the model.
+func Why(err error) (string, int) {
+	var r *Refused
+	switch {
+	case errors.As(err, &r):
+		return WhyRefused, r.HTTP
+	case errors.Is(err, ErrDown):
+		return WhyDown, 0
+	case errors.Is(err, ErrLoading):
+		return WhyLoading, 0
+	case errors.Is(err, ErrDropped):
+		return WhyDropped, 0
+	case errors.Is(err, ErrSlow):
+		return WhySlow, 0
+	case errors.Is(err, ErrAnswer):
+		return WhyAnswer, 0
+	case errors.Is(err, ErrModel):
+		return WhyDown, 0
+	}
+	return "", 0
+}
+
+// kinds are llama.cpp's server's own words for an error (its format_error_response).
+var kinds = map[string]bool{"invalid_request_error": true, "authentication_error": true, "not_found_error": true, "server_error": true,
+	"permission_error": true, "not_supported_error": true, "unavailable_error": true, "exceed_context_size_error": true}
+
 // Check reads a request and its picture without asking the model anything. It answers the policy,
 // and the picture's type and bytes as they'll be shown to the model. The picture's header is read
 // for its size; its pixels are never decoded here.
@@ -196,18 +266,42 @@ type Server struct {
 }
 
 // Up says whether the model server answers.
-func (s Server) Up(ctx context.Context) bool {
+func (s Server) Up(ctx context.Context) bool { return s.State(ctx) == "up" }
+
+// State is how the model server is now: up, loading (it's there and its model isn't in yet) or
+// down (nothing answers, or not the way a model server does).
+func (s Server) State(ctx context.Context) string {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(s.Base, "/")+"/health", nil)
 	if err != nil {
-		return false
+		return "down"
 	}
 	resp, err := s.client().Do(req)
 	if err != nil {
-		return false
+		return "down"
 	}
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 	resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return "up"
+	case http.StatusServiceUnavailable:
+		return "loading"
+	}
+	return "down"
+}
+
+// unanswered says which way a request to the model server went wrong before any answer came.
+func unanswered(ctx context.Context, err error) error {
+	var ne net.Error
+	switch {
+	case ctx.Err() != nil, errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
+		return ErrSlow
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return ErrDown
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+		return ErrDropped // it was there to take the question
+	}
+	return ErrDown
 }
 
 func (s Server) client() *http.Client {
@@ -244,14 +338,34 @@ func (s Server) Ask(ctx context.Context, instruct, query, mime string, picture [
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.client().Do(req)
 	if err != nil {
-		return 0, ErrModel
+		return 0, unanswered(ctx, err)
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		return 0, ErrModel
+	if err != nil {
+		if e := unanswered(ctx, err); e == ErrSlow {
+			return 0, e
+		}
+		return 0, ErrDropped
 	}
-	return yesShare(b)
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		return yesShare(b)
+	case resp.StatusCode == http.StatusServiceUnavailable:
+		return 0, ErrLoading
+	}
+	// its own error: the status and the kind go on, and its sentence stays here, in its log
+	var said struct {
+		Error struct {
+			Type string `json:"type"`
+		} `json:"error"`
+	}
+	json.Unmarshal(b, &said)
+	r := &Refused{HTTP: resp.StatusCode}
+	if kinds[said.Error.Type] {
+		r.Kind = said.Error.Type
+	}
+	return 0, r
 }
 
 // yesShare reads a chat completion for the weight its first token gave to yes against no.

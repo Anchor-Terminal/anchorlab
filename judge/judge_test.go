@@ -10,10 +10,12 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func picture(t *testing.T, w, h int, kind string) string {
@@ -226,5 +228,72 @@ func TestLocal(t *testing.T) {
 		if Local(u) {
 			t.Errorf("%s is local", u)
 		}
+	}
+}
+
+// A model that doesn't answer says which way it didn't, in one of the fixed words: they're mended
+// apart, and the site keeps the word.
+func TestWhyNoAnswer(t *testing.T) {
+	mode := "loading"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode {
+		case "loading":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}`))
+		case "refused":
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"error":{"code":500,"message":"image input is not supported, said at length","type":"server_error"}}`))
+		case "refused, in words of its own":
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"error":{"type":"anything a stranger could have put here"}}`))
+		case "dropped":
+			c, _, _ := w.(http.Hijacker).Hijack()
+			c.Close()
+		case "slow":
+			io.Copy(io.Discard, r.Body) // the server only notices the asker leaving once the question is read
+			<-r.Context().Done()
+		case "answer":
+			w.Write(completion(map[string]float64{"maybe": -0.1}))
+		}
+	}))
+	defer ts.Close()
+	s := Server{Base: ts.URL}
+	for _, c := range []struct {
+		mode string
+		is   error
+		why  string
+		http int
+		says string
+	}{
+		{"loading", ErrLoading, WhyLoading, 0, "the judge's model isn't answering: its server is still loading it"},
+		{"refused", ErrRefused, WhyRefused, 500, "the judge's model isn't answering: its server turned the question down (HTTP 500, server_error)"},
+		{"refused, in words of its own", ErrRefused, WhyRefused, 400, "the judge's model isn't answering: its server turned the question down (HTTP 400)"},
+		{"dropped", ErrDropped, WhyDropped, 0, "the judge's model isn't answering: its server stopped part way through"},
+		{"slow", ErrSlow, WhySlow, 0, "the judge's model isn't answering: it took too long"},
+		{"answer", ErrAnswer, WhyAnswer, 0, "the judge's model didn't answer yes or no"},
+	} {
+		mode = c.mode
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		_, err := s.Ask(ctx, "a", "b?", "image/png", []byte("x"))
+		cancel()
+		why, code := Why(err)
+		if !errors.Is(err, c.is) || why != c.why || code != c.http || err.Error() != c.says {
+			t.Errorf("%s: %v, %s %d", c.mode, err, why, code)
+		}
+		if c.is != ErrAnswer && !errors.Is(err, ErrModel) {
+			t.Errorf("%s: not the model failing to answer: %v", c.mode, err)
+		}
+	}
+	mode = "loading"
+	if got := s.State(context.Background()); got != "loading" {
+		t.Errorf("a server that's loading: %s", got)
+	}
+	ts.Close()
+	_, err := s.Ask(context.Background(), "a", "b?", "image/png", []byte("x"))
+	if why, _ := Why(err); !errors.Is(err, ErrDown) || why != WhyDown || s.State(context.Background()) != "down" {
+		t.Errorf("a server that isn't there: %v, %s", err, why)
+	}
+	if why, _ := Why(ErrImage); why != "" {
+		t.Errorf("an error that isn't the model's has a why: %s", why)
 	}
 }

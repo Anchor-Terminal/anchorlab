@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,9 +27,11 @@ func TestJudgeRoute(t *testing.T) {
 	secret := []byte(strings.Repeat("s", 64))
 	yes := map[string]float64{}
 	var down bool
+	asked := 0
 	ask := func(_ context.Context, _, query, _ string, _ []byte) (float64, error) {
+		asked++
 		if down {
-			return 0, judge.ErrModel
+			return 0, &judge.Refused{HTTP: 500, Kind: "server_error"}
 		}
 		for k, v := range yes {
 			if strings.Contains(query, k) {
@@ -36,7 +40,15 @@ func TestJudgeRoute(t *testing.T) {
 		}
 		return .02, nil
 	}
-	sv := &Server{Allow: []net.IP{net.ParseIP("192.168.1.100")}, Secret: secret, Judge: &Judging{Ask: ask, Up: func(context.Context) bool { return !down }}}
+	setup := filepath.Join(t.TempDir(), "judge.json")
+	os.WriteFile(setup, []byte(`{"v":"anchor-lab-judge-setup/1","at":"2026-12-14T21:25:55Z","model":true,"llama":7421,"commit":"0a1b2c3","unit":"activating","sub":"auto-restart","result":"exit-code","status":1,"restarts":3,"health":"down"}`), 0o600)
+	state := func(context.Context) string {
+		if down {
+			return "loading"
+		}
+		return "up"
+	}
+	sv := &Server{Allow: []net.IP{net.ParseIP("192.168.1.100")}, Secret: secret, Counts: OpenJudged("", time.Now()), Judge: &Judging{Ask: ask, State: state, Setup: setup}}
 	var buf bytes.Buffer
 	png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 8, 8)))
 	pic := base64.StdEncoding.EncodeToString(buf.Bytes())
@@ -104,19 +116,65 @@ func TestJudgeRoute(t *testing.T) {
 		t.Errorf("sent again: %d %s", w.Code, w.Body)
 	}
 
-	down = true
-	if w := send(req, good, now, site); w.Code != 503 || !strings.Contains(w.Body.String(), "isn't answering") {
-		t.Errorf("the model down: %d %s", w.Code, w.Body)
+	// a picture sent to try the judge is judged the same way and counted nowhere
+	before := sv.Counts.View()
+	try := req
+	try.Test = true
+	if w := send(try, good, now, site); w.Code != 200 {
+		t.Errorf("a test picture: %d %s", w.Code, w.Body)
+	}
+	if after := sv.Counts.View(); after.OK != before.OK || after.No != before.No || after.Failed != before.Failed {
+		t.Errorf("a test picture was counted: %+v, then %+v", before, after)
 	}
 
-	// GET says whether the box can judge now, and by which policies
+	// the model not answering: a 503 with the sentence, the fixed word for which way, and the
+	// model server's own status, signed like any answer
+	down = true
+	w = send(req, good, now, site)
+	var said struct {
+		Error, Why string
+		HTTP       int
+	}
+	if json.Unmarshal(w.Body.Bytes(), &said); w.Code != 503 || said.Why != judge.WhyRefused || said.HTTP != 500 || said.Error != "the judge's model isn't answering: its server turned the question down (HTTP 500, server_error)" {
+		t.Errorf("the model down: %d %s", w.Code, w.Body)
+	}
+	at, _ = strconv.ParseInt(w.Header().Get("X-Anchor-Lab-Time"), 10, 64)
+	if got := w.Header().Get("X-Anchor-Lab-Signature"); got == "" || got != SignAnswer(secret, at, "/v1/judge", w.Body.Bytes()) {
+		t.Error("the reason isn't signed as the box's answers are")
+	}
+	if got := sv.Counts.View(); got.Failed != before.Failed+1 {
+		t.Errorf("a picture with no verdict wasn't counted: %+v", got)
+	}
+	if w := send(try, good, now, site); w.Code != 503 || sv.Counts.View().Failed != before.Failed+1 {
+		t.Errorf("a test picture with no verdict: %d, counted %d", w.Code, sv.Counts.View().Failed)
+	}
+
+	// GET says whether the box can judge now and by which policies, and when it can't, what there
+	// is to go on: how the model server is, why the last picture got no verdict, and what the
+	// installer wrote down
 	r := httptest.NewRequest("GET", "/v1/judge", nil)
 	r.RemoteAddr = site
 	rec := httptest.NewRecorder()
 	sv.ServeHTTP(rec, r)
 	var st JudgeStatus
-	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &st) != nil || st.V != JudgeStatusVersion || st.Up || st.Model != judge.Model || len(st.Policies) != 1 || st.Policies[0] != "logo/1" {
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &st) != nil || st.V != JudgeStatusVersion || st.Up || st.State != "loading" || st.Model != judge.Model || len(st.Policies) != 1 || st.Policies[0] != "logo/1" {
 		t.Errorf("status: %d %s", rec.Code, rec.Body)
+	}
+	if st.Last == nil || st.Last.Why != judge.WhyRefused || st.Last.HTTP != 500 || time.Since(st.Last.At) > time.Minute {
+		t.Errorf("the last picture with no verdict: %+v", st.Last)
+	}
+	if s := st.Setup; s == nil || !s.Model || s.Llama != 7421 || s.Commit != "0a1b2c3" || s.Unit != "activating" || s.Sub != "auto-restart" || s.Result != "exit-code" || s.Status != 1 || s.Restarts != 3 || s.Health != "down" {
+		t.Errorf("what the installer wrote down: %+v", st.Setup)
+	}
+	// the installer's file is read field by field: what isn't a number or one of systemd's words
+	// is left out, and a file that isn't the installer's is no setup
+	os.WriteFile(setup, []byte(`{"v":"anchor-lab-judge-setup/1","at":"2026-12-14T21:25:55Z","model":true,"llama":-4,"commit":"not hex","unit":"Active; rm -rf","sub":"running","result":"<b>","status":9000,"health":"fine"}`), 0o600)
+	if s := ReadJudgeSetup(setup); s == nil || s.Llama != 0 || s.Commit != "" || s.Unit != "" || s.Sub != "running" || s.Result != "" || s.Status != 0 || s.Health != "" {
+		t.Errorf("a file with fields that aren't right: %+v", s)
+	}
+	os.WriteFile(setup, []byte(`{"v":"something-else/1","at":"2026-12-14T21:25:55Z"}`), 0o600)
+	if ReadJudgeSetup(setup) != nil || ReadJudgeSetup(filepath.Join(t.TempDir(), "none")) != nil || ReadJudgeSetup("") != nil {
+		t.Error("a file that isn't the installer's, or isn't there, read as a setup")
 	}
 
 	// with no judge set up, or no secret, the route isn't there

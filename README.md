@@ -313,8 +313,27 @@ the box, and no log line carries it or what's in it: the log has the site's id a
 
 One picture is judged at a time. A second one waits up to 20 seconds for the first and is then
 told to come back (HTTP 503), and so is a picture the model didn't answer about. The site keeps
-such an upload waiting: silence is never a yes. `GET /v1/judge` says whether the judge is up, and
-its policies.
+such an upload waiting: silence is never a yes.
+
+A 503 says why, in a fixed sentence and one word from a fixed list (`why`), with the model
+server's own HTTP status when it gave one: `down` (nothing is running where the judge's model
+server should be), `loading` (it's there and its model isn't in yet), `dropped` (it took the
+question and stopped part way), `slow`, `refused` (it answered with an error of its own), `answer`
+(it answered, and not with yes or no) and `busy`.
+
+```
+{"error":"the judge's model isn't answering: its server isn't running","why":"down"}
+```
+
+`GET /v1/judge` says whether the judge is up and by which policies, and when it isn't, what there
+is to go on without logging in to the box: how the model server is now (`state`: up, loading or
+down), the latest picture that got no verdict and why (`last`), and what `models/install.sh` found
+when it last set the judge up (`setup`: whether the model's files were there, llama.cpp's build,
+and what systemd said of the judge's service two minutes at most after it was started). Numbers
+and fixed words, like everything the box says.
+
+A request with `"test": true` is a picture sent to try the judge and not one a person uploaded.
+It's judged the same way and counted nowhere.
 
 ```
 anchor-lab judge -scores logo.png     # on the box, by hand: the same judgement, printed
@@ -335,8 +354,9 @@ judge` isn't counted: that asks the model's server itself.
 `ANCHOR_LAB_JUDGE` in `/etc/anchor-lab/env` is the judge's model server: `http://127.0.0.1:8081`
 when it's left out, and `off` turns the route off. Like the lab's own model it has to be this
 machine. `./deploy.sh` sets it up on the box: it downloads the model's two files when they're
-missing (4.5 GB, once) and starts its server. By hand: `models/fetch.sh shieldstral-1.0-3b`, then
-`sudo bash models/install.sh` and `sudo bash install.sh`.
+missing (4.5 GB, once) and starts its server. It then waits for the server to answer, and when it
+doesn't, prints what systemd says of it and its last 20 log lines. By hand: `models/fetch.sh
+shieldstral-1.0-3b`, then `sudo bash models/install.sh` and `sudo bash install.sh`.
 
 ## The admin page's numbers
 

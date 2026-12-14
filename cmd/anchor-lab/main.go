@@ -864,7 +864,8 @@ func statsCmd(args []string) error {
 			return errors.New("ANCHOR_LAB_JUDGE: the judge's model server is on this machine, or off")
 		}
 		js := judge.Server{Base: base}
-		sv.Judge = &stats.Judging{Ask: js.Ask, Up: js.Up}
+		// what models/install.sh wrote down when it set the judge up, for whoever asks how it is
+		sv.Judge = &stats.Judging{Ask: js.Ask, Up: js.Up, State: js.State, Setup: envOr("ANCHOR_LAB_JUDGE_SETUP", "/etc/anchor-lab/judge.json")}
 		// how many pictures it passed and refused, kept in the directory systemd gives this
 		// service (StateDirectory= in its unit) and in memory without one
 		sv.Counts = stats.OpenJudged(os.Getenv("STATE_DIRECTORY"), time.Now())

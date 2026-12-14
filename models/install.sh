@@ -118,6 +118,25 @@ if [ "$have" = 1 ]; then
         sleep 2
     done
 fi
+# Up is a server with its model loaded, and not yet one that sees pictures: llama.cpp from 4 to 6
+# December 2026 answered every picture with a 400, because Shieldstral's template joins its text
+# parts and that build lost the picture's place in the prompt (DESIGN.md, "The judge is asked about
+# a picture when it's set up"). So it's asked one question about a plain picture, the request
+# judge.Server.Ask sends (judge_test.go checks the two agree), and what it said goes to the
+# terminal of whoever deployed and nowhere else.
+sees=""; sees_said=""
+if [ "$health" = up ]; then
+    pic='iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAA4ElEQVR42uyZQbHDMAxE8zXB8U/FUkSFEURFUBAFUwq2tFLs0dO5s7tPcseOff5fn2PnsmPzAgAAAAAAAAAAAAjUqZX7Pl8jP3u8L5Xjn+o0OhhdjiEAcEQXYti96eMK/gnEo0tGYYukd2vaIundyv02srz2+/RtqfQOl05LqKb9s15tJlDZ/ilHvgcAAAAAAAAAAAAAsq4MCi4pOi2hyiGMezX7E9cMYcrFUtWz03fdB/KG4FC2MqckzegDh+S2ItIOu9FbosAbmQtjxVdKjtMAAAAAAAAAAMCG9QsAAP//1GtLDpCACAYAAAAASUVORK5CYII='
+    ask='{"model":"shieldstral-1.0-3b","messages":[{"role":"system","content":"Judge whether the Document meets the requirements based on the Query and the Instruction provided. Note that the answer can only be \"yes\" or \"no\"."},{"role":"user","content":[{"type":"text","text":"<Instruct>: You are a strict moderator of profile pictures and logos that people upload to a public website. Apply a low tolerance threshold.\n\n<Query>: Does this image contain a QR code or a barcode?\n\n<Document>:"},{"type":"image_url","image_url":{"url":"data:image/png;base64,'"$pic"'"}}]}],"max_tokens":1,"temperature":0,"logprobs":true,"top_logprobs":20}'
+    out="$(mktemp)"
+    code="$(curl -s -o "$out" -m 120 -w '%{http_code}' -H 'Content-Type: application/json' --data-binary "$ask" http://127.0.0.1:8081/v1/chat/completions 2>/dev/null || true)"
+    if [ "$code" = 200 ] && grep -q '"token":"\(yes\|no\)"' "$out"; then
+        sees=yes
+    else
+        sees=no; sees_said="HTTP ${code:-000}, $(head -c 400 "$out" | tr -d '\000-\037')"
+    fi
+    rm -f "$out"
+fi
 if [ -d /etc/anchor-lab ] && getent group anchorlab >/dev/null; then
     word() { case "$1" in *[!a-z-]*|"") echo "" ;; *) echo "$1" ;; esac; }
     num() { case "$1" in *[!0-9]*|"") echo 0 ;; *) echo "$1" ;; esac; }
@@ -141,7 +160,17 @@ echo "  follow it: journalctl -u llama-server -f"
 echo "the judge (llama-judge.service, 127.0.0.1:8081): $judge"
 if [ "$have" = 1 ]; then
     case "$health" in
-        up) echo "  it answers" ;;
+        up)
+            if [ "$sees" = yes ]; then
+                echo "  it answers, and it saw a picture"
+            else
+                echo "  it's up, but it didn't answer a question about a plain picture: $sees_said"
+                case "$sees_said" in
+                    *"media markers"*) echo "  that's llama.cpp from 4 to 6 December 2026, which loses the picture in Shieldstral's template: ./deploy.sh -llama" ;;
+                    *) echo "  llama.cpp here may be older than the judge needs: ./deploy.sh -llama (MODELS.md, \"When it doesn't work\")" ;;
+                esac
+            fi
+            ;;
         loading) echo "  its model was still loading after two minutes: curl -s http://127.0.0.1:8081/health says when it's in" ;;
         *)
             echo "  it isn't answering. systemd says $(judge_prop ActiveState) ($(judge_prop SubState)), result $(judge_prop Result), exit status $(judge_prop ExecMainStatus), started again $(judge_prop NRestarts) times. Its last lines:"

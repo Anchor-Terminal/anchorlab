@@ -1059,6 +1059,25 @@ small, they use the standard library only, and they treat everything above as da
   HTTP thread for every hardware thread but one (`server-http.cpp`), which is 31 on this box
   against a unit that allows 64 tasks. Its flags had only been run on a machine with two cores.
   That's read from llama.cpp's code and not known to be what stopped it.
+- **The judge is asked about a picture when it's set up.** With the box saying why, the first
+  logo after the 14 December deploy came back "refused" with HTTP 400, and so did every one after
+  it. Vlad, 14 December 2026: "still nothing about the image" and "come one this should be easy
+  overall". The model server was up and its health check said so, but it couldn't see a picture.
+  llama.cpp from 4 December (commit 8b8de44c) marks where a picture goes in the prompt as the chat
+  template runs, and Shieldstral's template joins its text parts, which dropped the mark, so the
+  server counted no picture in the prompt against one sent and answered "number of media markers
+  in the prompt (0) does not match number of media files (1)". llama.cpp fixed it on 6 December
+  (56354d96), and the box's build was from between the two. The same model files, flags and
+  request were run here on llama.cpp from just before the fix (the 400, word for word) and from 14
+  December (an answer in five seconds).
+
+  A health check only says a model is loaded, so `models/install.sh` now asks the judge's server
+  one question about a plain 64-pixel picture, the request `judge.Server.Ask` sends, and says
+  whether it saw it. When it didn't, the deployer's terminal gets the server's own sentence, and
+  `./deploy.sh -llama` when the sentence is this one. A test keeps the installer's question the
+  same as `Ask`'s. It goes to the terminal and not into `judge.json`, because the site already sees
+  the next picture's miss, and a new field there would be a format change on both sides for
+  something a deploy shows anyway.
 - **The box counts what it judged.** Vlad: "i also need stats from the box on images that have
   been tested and found out to be good and not good". The stats (`anchor-lab-stats/1`) carry one
   more field, `judged`: pictures passed, refused, and asked about with no verdict, in all and for

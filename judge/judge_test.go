@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -295,5 +296,26 @@ func TestWhyNoAnswer(t *testing.T) {
 	}
 	if why, _ := Why(ErrImage); why != "" {
 		t.Errorf("an error that isn't the model's has a why: %s", why)
+	}
+}
+
+// TestInstallAsksLikeAsk keeps the question models/install.sh puts to the judge's server when it's
+// set up the same as the one Ask sends: the model, its system prompt, the logo policy's instruction
+// and one of its rules.
+func TestInstallAsksLikeAsk(t *testing.T) {
+	b, err := os.ReadFile("../models/install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(b)
+	esc := func(s string) string {
+		j, _ := json.Marshal(s)
+		return string(j[1 : len(j)-1])
+	}
+	p := Policies["logo"]
+	for _, want := range []string{`"model":"` + Model + `"`, `"content":"` + esc(system) + `"`, "<Instruct>: " + esc(p.Instruct) + `\n\n<Query>: ` + esc(p.Rules[4].Query) + `\n\n<Document>:`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("models/install.sh doesn't ask %s", want)
+		}
 	}
 }

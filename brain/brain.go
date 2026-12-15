@@ -380,6 +380,7 @@ func (c *Client) room(window int) int {
 
 const (
 	fitKeep = 4   // the latest messages are cut last, and only as far as they have to be
+	fitStep = 4   // older messages are cut in steps of a quarter of the room (Fit)
 	fitHead = 300 // what's left of an older message that is cut
 	fitNote = "\n[left out to make room: %d more characters. Ask again if you need them.]"
 )
@@ -401,15 +402,25 @@ func size(msgs []Message, tools []Tool) int {
 
 // Fit is the conversation cut to fit room characters, and how many were left out. The system
 // message and the first user message (the task) are never touched. What goes first is the oldest
-// tool output and program output, then the oldest programs and replies: each keeps its opening
-// and says how much is gone, so the model knows to ask again. The latest few messages are what
+// message after them, whoever wrote it, then the next: each keeps its opening and says how much
+// is gone, so the model knows to ask again. The latest few messages are what
 // the model is working from, so they go last, and only when they alone are too much (eight calls
 // in one reply can be): then their output is cut by the same share each, as far as it takes.
 // msgs itself isn't changed: the harness keeps the whole conversation, and only what's sent is cut.
+//
+// The older messages are cut oldest first and in steps of a quarter of the room, more than the
+// reply needs, so what's cut is one stretch at the start that stays the same for the next few
+// replies while the conversation grows. The request then starts the same way as the one before,
+// and the model's server keeps what it read: cutting all the old outputs first, then the old
+// programs, and only as much as each reply needed, changed the start of the request on most
+// replies, and the server read most of it again each time (TestFitSteady measures it).
 func Fit(msgs []Message, tools []Tool, room int) ([]Message, int) {
 	over := size(msgs, tools) - room
 	if over <= 0 || len(msgs) <= 2 {
 		return msgs, 0
+	}
+	if step := max(room/fitStep, 1); over%step != 0 {
+		over += step - over%step
 	}
 	out := append([]Message(nil), msgs...)
 	left := 0
@@ -425,12 +436,11 @@ func Fit(msgs []Message, tools []Tool, room int) ([]Message, int) {
 	}
 	output := func(m Message) bool { return m.Role == "tool" || m.Role == "user" }
 	last := max(len(out)-fitKeep, 2)
-	for i := 2; i < last && over > 0; i++ { // what tools and programs returned
+	for i := 2; i < last && over > 0; i++ { // oldest first, whatever wrote it
 		if output(out[i]) {
 			out[i].Content = cut(out[i].Content, fitHead)
+			continue
 		}
-	}
-	for i := 2; i < last && over > 0; i++ { // then what the model wrote
 		if out[i].Role != "assistant" {
 			continue
 		}
@@ -448,7 +458,7 @@ func Fit(msgs []Message, tools []Tool, room int) ([]Message, int) {
 			out[i].ToolCalls = calls
 		}
 	}
-	if over <= 0 {
+	if over = size(out, tools) - room; over <= 0 { // the latest are cut only as far as they have to be
 		return out, left
 	}
 	total, notes := 0, 0 // and, when that wasn't enough, the latest output

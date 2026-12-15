@@ -66,6 +66,7 @@ type msg struct {
 	Args      json.RawMessage `json:"args,omitempty"`
 	Reply     json.RawMessage `json:"reply,omitempty"`
 	Exit      int             `json:"exit,omitempty"`
+	Signal    string          `json:"signal,omitempty"` // the signal that ended the program, when one did
 	TimedOut  bool            `json:"timedOut,omitempty"`
 	Stdout    string          `json:"stdout,omitempty"`
 	Stderr    string          `json:"stderr,omitempty"`
@@ -225,15 +226,18 @@ func Serve(conn io.ReadWriter, o ServeOptions) error {
 	syscall.Kill(-prog.Process.Pid, syscall.SIGKILL) // anything the program started and left behind
 	reqR.Close()
 	<-relayed
-	exit := 0
+	exit, signal := 0, ""
 	if werr != nil {
 		exit = -1
 		var ee *exec.ExitError
 		if errors.As(werr, &ee) {
 			exit = ee.ExitCode()
+			if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+				signal = ws.Signal().String() // the program didn't exit: something ended it
+			}
 		}
 	}
-	return send(msg{Op: "done", Exit: exit, TimedOut: rctx.Err() == context.DeadlineExceeded, Stdout: stdout.String(), Stderr: stderr.String(),
+	return send(msg{Op: "done", Exit: exit, Signal: signal, TimedOut: rctx.Err() == context.DeadlineExceeded, Stdout: stdout.String(), Stderr: stderr.String(),
 		Truncated: stdout.cut || stderr.cut, StdoutBytes: stdout.over(), StderrBytes: stderr.over(), Error: stopped, Ms: int(time.Since(start).Milliseconds())})
 }
 
@@ -245,6 +249,7 @@ type Outcome struct {
 	BuildMs   int
 	BuildErr  string // the compiler's words when it didn't build
 	Exit      int
+	Signal    string // the signal that ended it, such as "killed", when it didn't exit by itself
 	TimedOut  bool
 	Stdout    string
 	Stderr    string
@@ -311,7 +316,7 @@ func Run(ctx context.Context, conn io.ReadWriteCloser, source string, timeout ti
 				return out, fmt.Errorf("cell: %w", err)
 			}
 		case "done":
-			out.Exit, out.TimedOut, out.RunMs, out.Truncated = m.Exit, m.TimedOut, m.Ms, m.Truncated
+			out.Exit, out.Signal, out.TimedOut, out.RunMs, out.Truncated = m.Exit, m.Signal, m.TimedOut, m.Ms, m.Truncated
 			out.Stdout, out.Stderr = clip(m.Stdout, maxOutput), clip(m.Stderr, maxOutput)
 			// the cell's count is only ever used to say how much is missing, and is never less
 			// than what came

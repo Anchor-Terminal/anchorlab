@@ -44,7 +44,11 @@ type Options struct {
 	Version    string
 	MaxTurns   int           // replies asked of the model in one explore
 	JobTimeout time.Duration // one program's run
-	Attempts   int           // tries at one tool before the model is told to move on
+	// ModelWaits are the waits before asking a turn again when the model's server fails it (down,
+	// timed out, overloaded), and so how many times; nil is modelWaits. A run whose turn still
+	// fails is withheld, as before, and tested again from the start later.
+	ModelWaits []time.Duration
+	Attempts   int // tries at one tool before the model is told to move on
 	// Open connects to a server: gateway.Open when nil. The bench gives its own, which answers
 	// from servers in this process.
 	Open func(ctx context.Context, url, userAgent string, lim gateway.Limits) (*gateway.Session, []gateway.Tool, error)
@@ -162,6 +166,35 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 		"modelMs": ex.ModelMs, "promptTokens": ex.PromptTokens, "outputTokens": ex.OutputTokens, "cellMs": ex.CellMs, "wallMs": ex.WallMs, "unfit": unfit})
 	j.Result(ex)
 	return append(out, ex)
+}
+
+// modelWaits are the waits before a failed turn is asked again: long enough for the model's server
+// to come back after a restart or a reload, short enough that the run's calls to the vendor's
+// server so far aren't wasted.
+var modelWaits = []time.Duration{30 * time.Second, 2 * time.Minute}
+
+// chat asks the model for a turn, and asks again after each of the waits when its server failed
+// the turn (brain.IsDown), so a short outage costs a wait and not the run.
+func (o Options) chat(ctx context.Context, run string, turn int, msgs []brain.Message) (string, brain.Usage, error) {
+	waits := o.ModelWaits
+	if waits == nil {
+		waits = modelWaits
+	}
+	text, usage, err := o.Brain.Chat(ctx, msgs)
+	for i := 0; err != nil && brain.IsDown(err) && i < len(waits) && ctx.Err() == nil; i++ {
+		o.Journal.Event(run, "model.again", map[string]any{"turn": turn, "why": err.Error(), "after": waits[i].String()})
+		select {
+		case <-ctx.Done():
+			return text, usage, err
+		case <-time.After(waits[i]):
+		}
+		var more brain.Usage
+		text, more, err = o.Brain.Chat(ctx, msgs)
+		usage.PromptTokens += more.PromptTokens
+		usage.OutputTokens += more.OutputTokens
+		usage.Trimmed = more.Trimmed
+	}
+	return text, usage, err
 }
 
 // answered are the statuses of a call the server was really sent.
@@ -305,7 +338,7 @@ func (o Options) explore(ctx context.Context, run string, sess *gateway.Session,
 	}
 	for turn := 1; turn <= turns && ctx.Err() == nil; turn++ {
 		start := time.Now()
-		text, usage, err := o.Brain.Chat(ctx, msgs)
+		text, usage, err := o.chat(ctx, run, turn, msgs)
 		r.Turns = turn
 		r.ModelMs += time.Since(start).Milliseconds()
 		r.PromptTokens += usage.PromptTokens
@@ -369,7 +402,7 @@ func (o Options) explore(ctx context.Context, run string, sess *gateway.Session,
 			r.BuildFails++
 		}
 		j.Artifact(run, fmt.Sprintf("output-%d.txt", turn), []byte(res.BuildErr+res.Stdout+"\n--- stderr ---\n"+res.Stderr))
-		j.Event(run, "program", map[string]any{"turn": turn, "built": res.Built, "buildMs": res.BuildMs, "exit": res.Exit, "timedOut": res.TimedOut, "runMs": res.RunMs, "calls": res.Calls, "stdoutBytes": len(res.Stdout), "truncated": res.Truncated})
+		j.Event(run, "program", map[string]any{"turn": turn, "built": res.Built, "buildMs": res.BuildMs, "exit": res.Exit, "signal": res.Signal, "timedOut": res.TimedOut, "runMs": res.RunMs, "calls": res.Calls, "stdoutBytes": len(res.Stdout), "truncated": res.Truncated})
 
 		left := remaining(tools, sess.Calls(), o.Attempts)
 		used := 0
@@ -390,8 +423,13 @@ func (o Options) explore(ctx context.Context, run string, sess *gateway.Session,
 			if res.Stderr != "" {
 				obs.WriteString(cell.Shown("and on standard error", res.Stderr, res.StderrBytes, 3000))
 			}
-			if res.TimedOut {
+			switch {
+			case res.TimedOut:
 				fmt.Fprintf(&obs, "It was stopped for running longer than %s.\n", o.JobTimeout)
+			case res.Signal != "":
+				fmt.Fprintf(&obs, "It didn't finish: it was ended by a signal (%s), the way a program that uses too much memory is.\n", res.Signal)
+			case res.Exit != 0:
+				fmt.Fprintf(&obs, "It exited with status %d.\n", res.Exit)
 			}
 			obs.WriteString(gateway.CutNote(sess.Calls()[before:], sess.Limits.MaxText))
 		}

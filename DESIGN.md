@@ -1198,6 +1198,39 @@ small, they use the standard library only, and they treat everything above as da
   - Every one of these cuts on a character. Some cut on a byte, and could leave half a
     character at the end.
 
+- **The conversation is cut oldest first, in steps, so the prompt cache holds (15 December
+  2026).** Vlad: "go thorugh the lab harness and see if we need to do anything else to make it
+  better overall". Once a conversation outgrew the model's context, `brain.Fit` cut every old
+  output first and then the old programs, each only as far as that reply needed. The cut moved
+  nearly every reply and landed near the start of the request, so the model server read most of
+  the conversation again each time. Now the oldest message after the task goes first, whoever
+  wrote it, then the next, and the older messages are cut in steps of a quarter of the room. What's
+  cut is one stretch at the start that stays put for several replies. Measured in `TestFitSteady`
+  on two shapes of reply: the share of each request that starts the same as the one before went
+  from 28 and 37 per cent to 76 and 63. What it costs: up to a quarter of the room is cut beyond
+  need, and an old program goes with its output, not after every output. Each still keeps its
+  first 300 characters and says how much is gone, so the model can ask again. The latest four
+  messages are cut only as far as they have to be, as before. Rejected: steps of an eighth (39 and
+  40 per cent), and steps with the old order (42 and 46).
+- **A turn the model's server fails is asked again after a wait (15 December 2026).** A run
+  whose model server was down, reloading or overloaded on one turn was withheld and tested again
+  later from the start, calling the vendor's server again for everything it had already called.
+  `Options.chat` now asks the same turn again after 30 seconds and again after 2 minutes, writing
+  `model.again` each time. A run still failing after that is withheld as before. A turn the model
+  itself failed (a 400 or a 422) isn't asked again: that's the conversation it made.
+- **One harness to a state directory (15 December 2026).** Only systemd kept two harnesses from
+  writing one journal and one set of results. `run`, and `eval` and `bench` when they run here
+  rather than asking the lab, now hold `<state>/lab.lock` with `flock` for as long as they run. A
+  second is told who holds it (`anchor-lab run, pid …, since …`) and stops. The kernel lets go
+  when the process ends, however it ends, so nothing has to clean up after a crash. The lab runs
+  the evaluations and benches it's asked for inside its own process, so they need no lock of
+  their own.
+- **The model hears how its program ended (15 December 2026).** The cell kept the exit status,
+  but the model wasn't told it, and a program something ended (the kernel, for memory) was
+  written as -1 with no reason. The cell now sends the signal's name, and explore tells the
+  model "It exited with status 3" or "it was ended by a signal (killed)". The evaluation's
+  messages are left as they are, since what a model reads there is part of its score.
+
 ## How it gets to the site
 
 Three steps. The first is built. The other two are designed here and built after a first
@@ -1411,6 +1444,13 @@ real run, because the page should be shaped by what the results look like.
   sent" fixes its arguments or gives the tool up, or what a server of 200 tools costs in time
   now that all of them are tried. `run.end` carries `unfit` and a batched run writes
   `explore.batches`, so the first runs on the box will say.
+- Run, for the four fixes of 15 December 2026 (the cut, a turn asked again, the lock and how a
+  program ended): `go test -short ./...`, `go test ./...` and `./build.sh`. New tests:
+  `TestFitSteady` (the share of each request that repeats the one before), `TestChatAgain`
+  (asked again after an outage, not after the model's own failing, never past the waits, and not
+  by a stopped run), `TestLockState`, and a program that exits with 3 and one killed by a
+  signal in the cell's tests. Not run on the box, so how much time the cut saves a real model
+  isn't measured yet: `model.turn` carries each turn's time.
 
 ## Open
 
@@ -1435,14 +1475,14 @@ real run, because the page should be shaped by what the results look like.
   on the router or the switch that doesn't depend on the box is still to do.
 - **How long transcripts are kept** on the box, and whether a sample is read by a person or a
   frontier model each week.
-- **The rest of the harness list.** What the 75 turned up and this didn't fix. Once a conversation
-  outgrows the context, the place it's cut moves every reply, so the model server's prompt cache
-  is lost every reply. A model call that fails restarts the question from nothing. Nothing but
-  systemd stops two harnesses writing the same state. The model isn't told a program's exit
-  code, and one the cell couldn't read is written as -1. In the evaluation's either mode, a tool
-  whose schema is over 3,000 bytes is offered with an empty one. And two things nobody has looked
-  at: a tool's answer that imitates the harness's own marks (`[cut here: …]`, `## name
-  [callable]`), and what a schema loses when it's handed to a model server as a tool.
+- **The rest of the harness list.** Of what the 75 turned up, still open: in the evaluation's
+  either mode a tool whose schema is over 3,000 bytes is offered with an empty one, and Anchor
+  Terminal's own `search_tools` is 3,214 bytes, so every model scored so far has seen it with no
+  parameters. Fixing it changes what a model is scored on, so it waits for a decision on scoring
+  the models again. Also open, and looked at on 15 December: a tool's answer can imitate the
+  harness's own marks (`[cut here: …]`, the list of tools still to answer). The model is told
+  everything a tool returns is a stranger's, and a server that talks the model into stopping
+  only lowers its own score, so nothing changed for it.
 - **HTTP APIs, the rest.** The first item of this list is from before the lab could test one. It
   now reads an OpenAPI document in JSON or YAML and sends GET requests with path and query
   parameters (Decisions, "A plain HTTP API is tested the way an MCP server is" and "The harness

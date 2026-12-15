@@ -110,6 +110,15 @@ func main() {
 	if len(out.Stdout) != maxOutput || !out.Truncated {
 		t.Errorf("kept %d bytes of 200,000 printed, truncated %v", len(out.Stdout), out.Truncated)
 	}
+	// a program that exits with a status, and one something ends: the harness hears which
+	out = job(t, "package main\n\nimport \"os\"\n\nfunc main() { os.Exit(3) }\n", 10*time.Second, never)
+	if out.Exit != 3 || out.Signal != "" {
+		t.Errorf("os.Exit(3): exit %d, signal %q", out.Exit, out.Signal)
+	}
+	out = job(t, "package main\n\nimport \"syscall\"\n\nfunc main() { syscall.Kill(syscall.Getpid(), syscall.SIGKILL) }\n", 10*time.Second, never)
+	if out.Exit != -1 || out.Signal != "killed" {
+		t.Errorf("killed: exit %d, signal %q", out.Exit, out.Signal)
+	}
 }
 
 func TestHarnessDistrustsTheCell(t *testing.T) {

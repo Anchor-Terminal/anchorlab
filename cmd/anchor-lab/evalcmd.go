@@ -114,6 +114,11 @@ func evalCmd(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	unlock, err := lockState(*state, "eval")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	s, err := runEval(ctx, *state, *sock, *unsafeCells, *modelURL, *model, *maxTokens, *modelWait, *temperature, *runs, *mode, set, *force)
 	if err != nil {
 		return err

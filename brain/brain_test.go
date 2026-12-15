@@ -60,26 +60,31 @@ func TestFit(t *testing.T) {
 	if out, left := Fit(msgs, nil, whole); left != 0 || len(out) != len(msgs) || out[3].Content != big {
 		t.Fatalf("a conversation that fits: %d left out", left)
 	}
-	// a little too long: the two oldest outputs go, and that's enough
-	out, left := Fit(msgs, nil, whole-6000)
-	if left != 2*(5000-fitHead) {
-		t.Fatalf("left out %d", left)
+	// a little too long: the oldest messages go, whoever wrote them, a quarter of the room at a
+	// time, and never the system message, the task or the latest output
+	room := whole - 6000
+	out, left := Fit(msgs, nil, room)
+	if left < 6000 || size(out, nil) > room || size(out, nil) < room-room/fitStep-fitHead {
+		t.Fatalf("left out %d, sent %d of %d", left, size(out, nil), room)
 	}
-	for _, i := range []int{3, 5} {
-		if len(out[i].Content) > fitHead+100 || !strings.HasPrefix(out[i].Content, big[:fitHead]) || !strings.Contains(out[i].Content, "left out to make room: 4700 more characters") {
-			t.Errorf("message %d wasn't cut: %d characters", i, len(out[i].Content))
-		}
+	if args := out[2].ToolCalls[0].Function.Arguments; !json.Valid([]byte(args)) || len(args) > 100 {
+		t.Errorf("the oldest program wasn't cut: %q", args)
 	}
-	for _, i := range []int{0, 1, 4, 7} {
+	if len(out[3].Content) > fitHead+100 || !strings.HasPrefix(out[3].Content, big[:fitHead]) || !strings.Contains(out[3].Content, "left out to make room: 4700 more characters") {
+		t.Errorf("the oldest output wasn't cut: %d characters", len(out[3].Content))
+	}
+	for _, i := range []int{0, 1, 5, 7} {
 		if out[i].Content != msgs[i].Content {
-			t.Errorf("message %d was cut", i)
+			t.Errorf("message %d was cut, with older ones enough", i)
 		}
 	}
-	if out[2].ToolCalls[0].Function.Arguments != program.Function.Arguments {
-		t.Error("a program was cut when the outputs were enough")
-	}
-	if msgs[3].Content != big || msgs[5].Content != big {
+	if msgs[3].Content != big || msgs[2].ToolCalls[0].Function.Arguments != program.Function.Arguments {
 		t.Error("the harness's own conversation was changed")
+	}
+	// a little longer still, within the same quarter: the same messages are cut, so the request
+	// starts the same way and the model's server keeps what it read
+	if again, _ := Fit(append(msgs[:len(msgs):len(msgs)], Message{Role: "assistant", Content: "c"}, Message{Role: "user", Content: "more"}), nil, room); again[3].Content != out[3].Content || again[4].Content != out[4].Content || again[5].Content != out[5].Content {
+		t.Error("a conversation a few characters longer was cut differently")
 	}
 	// more: the programs and replies go too, a call's arguments stay a JSON object, and the latest
 	// output is still whole
@@ -390,5 +395,35 @@ func TestPropsAndReasoning(t *testing.T) {
 	}
 	if strings.Contains(sent, "secret") || strings.Contains(sent, "reasoning") {
 		t.Errorf("thinking sent back: %s", sent)
+	}
+}
+
+// A conversation that grows each reply is sent cut so that most of each request starts the same
+// way as the one before, which the model's server has read already. Measured on 14 December 2026
+// for two shapes of reply: cutting all old outputs first and only as much as needed kept 28 and 37
+// per cent the same, and oldest first in steps of a quarter keeps 76 and 63.
+func TestFitSteady(t *testing.T) {
+	for _, shape := range []struct{ program, output, want int }{{3000, 3000, 70}, {2500, 8000, 55}} {
+		msgs := []Message{{Role: "system", Content: "s"}, {Role: "user", Content: "the task"}}
+		room := 120000
+		var prev []Message
+		same, sent := 0, 0
+		for turn := 0; turn < 40; turn++ {
+			msgs = append(msgs, Message{Role: "assistant", Content: strings.Repeat("p", shape.program)}, Message{Role: "user", Content: strings.Repeat("o", shape.output)})
+			out, _ := Fit(msgs, nil, room)
+			if size(out, nil) > room {
+				t.Fatalf("turn %d: sent %d characters, room for %d", turn, size(out, nil), room)
+			}
+			if size(msgs, nil) > room {
+				for i := 0; i < len(out) && i < len(prev) && out[i].Content == prev[i].Content; i++ {
+					same += len(out[i].Content)
+				}
+				sent += size(out, nil)
+			}
+			prev = out
+		}
+		if pct := 100 * same / sent; pct < shape.want {
+			t.Errorf("programs of %d and outputs of %d: %d%% of each request repeats the one before, want %d%% or more", shape.program, shape.output, pct, shape.want)
+		}
 	}
 }

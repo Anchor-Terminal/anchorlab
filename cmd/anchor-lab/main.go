@@ -130,6 +130,11 @@ func run(args []string) error {
 	if *list == "" {
 		*list = filepath.Join(*state, "inbox", "targets.json")
 	}
+	unlock, err := lockState(*state, "run")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	j, err := journal.Open(*state)
 	if err != nil {
 		return err
@@ -490,6 +495,11 @@ func benchCmd(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	unlock, err := lockState(*state, "bench")
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	s, err := runBench(ctx, *state, *sock, *unsafeCells, *modelURL, *model, *maxTokens, *modelWait, *temperature, *runs)
 	if err != nil {
 		return err

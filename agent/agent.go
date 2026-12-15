@@ -141,6 +141,11 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 		j.Event(run, "call", map[string]any{"tool": c.Tool, "status": c.Status, "http": c.HTTP, "ms": c.Ms, "reqBytes": c.Req, "respBytes": c.Resp, "dryRun": c.DryRun, "cutChars": c.Left})
 	}
 	failed := o.explore(ctx, run, sess, tools, &ex)
+	if failed == "" && ctx.Err() == nil {
+		if n := timeMore(ctx, sess, tools); n > 0 {
+			j.Event(run, "explore.timed", map[string]any{"calls": n})
+		}
+	}
 	tally(&ex, tools, sess.Calls())
 	ex.Ended = o.now().UTC()
 	ex.WallMs = ex.Ended.Sub(ex.Started).Milliseconds()
@@ -162,6 +167,50 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 		"modelMs": ex.ModelMs, "promptTokens": ex.PromptTokens, "outputTokens": ex.OutputTokens, "cellMs": ex.CellMs, "wallMs": ex.WallMs, "unfit": unfit})
 	j.Result(ex)
 	return append(out, ex)
+}
+
+// timedCalls is how many timed calls a run needs for its latency to count on the site (a run with
+// fewer leaves Performance pending there), and timeMore makes up the difference.
+const timedCalls = 5
+
+// timeMore calls tools that answered without an error again, with the arguments that worked, until
+// the run has timedCalls timed calls, so a small server that works first time is timed too. Only
+// tools that change nothing: never a change tool, not even in its dry run. It says how many calls
+// it made, and stops at the first that doesn't answer.
+func timeMore(ctx context.Context, sess *gateway.Session, tools []gateway.Tool) int {
+	reads := map[string]bool{}
+	for _, t := range tools {
+		if ok, _ := gateway.Callable(t); ok && !gateway.DryRun(t) {
+			reads[t.Name] = true
+		}
+	}
+	timed := 0
+	type again struct {
+		tool string
+		args json.RawMessage
+	}
+	var worked []again
+	seen := map[string]bool{}
+	for _, c := range sess.Calls() {
+		if answered(c.Status) {
+			timed++ // every call the server was sent is timed, as the site counts them
+		}
+		if c.Status == "ok" && reads[c.Tool] && !seen[c.Tool] {
+			seen[c.Tool] = true
+			worked = append(worked, again{c.Tool, c.Args})
+		}
+	}
+	made := 0
+	for i := 0; timed < timedCalls && len(worked) > 0 && ctx.Err() == nil; i++ {
+		w := worked[i%len(worked)]
+		r := sess.CallTool(ctx, w.tool, w.args)
+		made++
+		if !r.OK {
+			break
+		}
+		timed++
+	}
+	return made
 }
 
 // answered are the statuses of a call the server was really sent.

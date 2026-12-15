@@ -168,35 +168,6 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 	return append(out, ex)
 }
 
-// modelWaits are the waits before a failed turn is asked again: long enough for the model's server
-// to come back after a restart or a reload, short enough that the run's calls to the vendor's
-// server so far aren't wasted.
-var modelWaits = []time.Duration{30 * time.Second, 2 * time.Minute}
-
-// chat asks the model for a turn, and asks again after each of the waits when its server failed
-// the turn (brain.IsDown), so a short outage costs a wait and not the run.
-func (o Options) chat(ctx context.Context, run string, turn int, msgs []brain.Message) (string, brain.Usage, error) {
-	waits := o.ModelWaits
-	if waits == nil {
-		waits = modelWaits
-	}
-	text, usage, err := o.Brain.Chat(ctx, msgs)
-	for i := 0; err != nil && brain.IsDown(err) && i < len(waits) && ctx.Err() == nil; i++ {
-		o.Journal.Event(run, "model.again", map[string]any{"turn": turn, "why": err.Error(), "after": waits[i].String()})
-		select {
-		case <-ctx.Done():
-			return text, usage, err
-		case <-time.After(waits[i]):
-		}
-		var more brain.Usage
-		text, more, err = o.Brain.Chat(ctx, msgs)
-		usage.PromptTokens += more.PromptTokens
-		usage.OutputTokens += more.OutputTokens
-		usage.Trimmed = more.Trimmed
-	}
-	return text, usage, err
-}
-
 // answered are the statuses of a call the server was really sent.
 func answered(status string) bool { return gateway.Sent(status) }
 
@@ -681,3 +652,32 @@ func extract(text string) (code string, done bool) {
 
 // clip is s cut to n characters, saying how many more there were.
 func clip(s string, n int) string { return gateway.Short(s, n) }
+
+// modelWaits are the waits before a failed turn is asked again: long enough for the model's server
+// to come back after a restart or a reload, short enough that the run's calls to the vendor's
+// server so far aren't wasted.
+var modelWaits = []time.Duration{30 * time.Second, 2 * time.Minute}
+
+// chat asks the model for a turn, and asks again after each of the waits when its server failed
+// the turn (brain.IsDown), so a short outage costs a wait and not the run.
+func (o Options) chat(ctx context.Context, run string, turn int, msgs []brain.Message) (string, brain.Usage, error) {
+	waits := o.ModelWaits
+	if waits == nil {
+		waits = modelWaits
+	}
+	text, usage, err := o.Brain.Chat(ctx, msgs)
+	for i := 0; err != nil && brain.IsDown(err) && i < len(waits) && ctx.Err() == nil; i++ {
+		o.Journal.Event(run, "model.again", map[string]any{"turn": turn, "why": err.Error(), "after": waits[i].String()})
+		select {
+		case <-ctx.Done():
+			return text, usage, err
+		case <-time.After(waits[i]):
+		}
+		var more brain.Usage
+		text, more, err = o.Brain.Chat(ctx, msgs)
+		usage.PromptTokens += more.PromptTokens
+		usage.OutputTokens += more.OutputTokens
+		usage.Trimmed = more.Trimmed
+	}
+	return text, usage, err
+}

@@ -1425,6 +1425,10 @@ real run, because the page should be shaped by what the results look like.
   sent" fixes its arguments or gives the tool up, or what a server of 200 tools costs in time
   now that all of them are tried. `run.end` carries `unfit` and a batched run writes
   `explore.batches`, so the first runs on the box will say.
+- Run, for the timing calls of 14 December 2026: the tests, the quick ones and the ones that
+  compile. The end-to-end run now makes one more call (echo, again) and the API run two more, and
+  the tool that deletes is still never called. Not run: on the box, so how much time five calls
+  add to a slow server isn't known yet.
 
 ## Open
 
@@ -1467,7 +1471,3 @@ real run, because the page should be shaped by what the results look like.
   to use. Header parameters. A description split over several files. A way to test a POST that
   only reads, such as a search, without sending one that writes: 395 of those 4,103 have no GET
   operation at all. And an API with no description, where the model would have to read the docs.
-- Run, for the timing calls of 14 December 2026: the tests, the quick ones and the ones that
-  compile. The end-to-end run now makes one more call (echo, again) and the API run two more, and
-  the tool that deletes is still never called. Not run: on the box, so how much time five calls
-  add to a slow server isn't known yet.

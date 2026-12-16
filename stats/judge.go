@@ -14,6 +14,7 @@ package stats
 // the GPU, so judging doesn't unload the model an evaluation is using.
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -34,6 +35,18 @@ import (
 
 // JudgeStatusVersion names the answer to GET /v1/judge.
 const JudgeStatusVersion = "anchor-lab-judge-status/1"
+
+// StreamVersion names the answer to a picture sent with "stream": true, in its
+// X-Anchor-Lab-Stream header. It's lines of JSON, one at a time as they happen:
+//
+//	{"rule":"sexual","yes":false,"ms":812}   a rule's answer, as the model gives it (judge.Answer)
+//	{"end":{...}}                            the verdict, or the error that ended it with its status
+//	{"sig":"<hex>","time":<unix>}             SignAnswer over every byte before this line
+//
+// Nothing is to be acted on before the signature: the lines before it are for showing a person
+// how far the judge has got. A request refused before judging starts (its signature, its picture,
+// a busy box) is answered whole, as one without stream is.
+const StreamVersion = "anchor-lab-judge-stream/1"
 
 // How long a picture waits for the one before it, and how long judging one may take.
 const (
@@ -249,9 +262,14 @@ func (sv *Server) judge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// judging takes longer than the service's other answers: this one answer may take its time
-	http.NewResponseController(w).SetWriteDeadline(time.Now().Add(judgeLimit + 10*time.Second))
+	rc := http.NewResponseController(w)
+	rc.SetWriteDeadline(time.Now().Add(judgeLimit + 10*time.Second))
 	ctx, cancel := context.WithTimeout(r.Context(), judgeLimit)
 	defer cancel()
+	if req.Stream && len(sv.Secret) >= 32 {
+		sv.judgeStream(ctx, w, rc, r, req)
+		return
+	}
 	v, err := judge.Judge(ctx, sv.Judge.Ask, req)
 	if err != nil {
 		if !errors.Is(err, judge.ErrModel) && !errors.Is(err, judge.ErrAnswer) {
@@ -273,6 +291,56 @@ func (sv *Server) judge(w http.ResponseWriter, r *http.Request) {
 	// to the service's log (journald): the site's name for the picture and the verdict, nothing of the picture
 	fmt.Fprintf(os.Stderr, "judged %s for %s: %s\n", v.ID, r.RemoteAddr, v)
 	sv.judgeAnswer(w, http.StatusOK, v)
+}
+
+// judgeStream judges a picture and sends each rule's answer as the model gives it, then the
+// verdict, then the signature over all of it (StreamVersion). It's counted and logged as a whole
+// answer is.
+func (sv *Server) judgeStream(ctx context.Context, w http.ResponseWriter, rc *http.ResponseController, r *http.Request, req judge.Request) {
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Anchor-Lab-Stream", StreamVersion)
+	w.WriteHeader(http.StatusOK)
+	var sent bytes.Buffer
+	line := func(v any) {
+		b, _ := json.Marshal(v)
+		b = append(b, '\n')
+		sent.Write(b)
+		w.Write(b)
+		rc.Flush()
+	}
+	sign := func() {
+		now := time.Now().Unix()
+		line(map[string]any{"sig": SignAnswer(sv.Secret, now, "/v1/judge", sent.Bytes()), "time": now})
+	}
+	v, err := judge.JudgeEach(ctx, sv.Judge.Ask, req, func(a judge.Answer) { line(a) })
+	if err != nil {
+		end := map[string]any{"error": err.Error(), "status": http.StatusBadRequest}
+		if errors.Is(err, judge.ErrModel) || errors.Is(err, judge.ErrAnswer) {
+			if !req.Test {
+				sv.counts().Note(nil, time.Now())
+			}
+			why, status := judge.Why(err)
+			sv.missMu.Lock()
+			sv.miss = &JudgeMiss{At: time.Now().UTC().Truncate(time.Second), Why: why, HTTP: status}
+			sv.missMu.Unlock()
+			end["status"], end["why"] = http.StatusServiceUnavailable, why
+			if status > 0 {
+				end["http"] = status
+			}
+			fmt.Fprintf(os.Stderr, "no verdict on %s for %s: %v\n", req.ID, r.RemoteAddr, err)
+		}
+		line(map[string]any{"end": end})
+		sign()
+		return
+	}
+	if !req.Test {
+		sv.counts().Note(&v, time.Now())
+	}
+	fmt.Fprintf(os.Stderr, "judged %s for %s: %s\n", v.ID, r.RemoteAddr, v)
+	line(map[string]any{"end": v})
+	sign()
 }
 
 // counts is the count of pictures judged: the one the service was started with, or one kept in

@@ -74,7 +74,7 @@ func TestJudgeRoute(t *testing.T) {
 
 	w := send(req, good, now, site)
 	var v judge.Verdict
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil || !v.OK || v.ID != "u1" || v.Policy != "logo/1" || len(v.Scores) != len(judge.Policies["logo"].Rules) {
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil || !v.OK || v.ID != "u1" || v.Policy != "logo/2" || len(v.Scores) != len(judge.Policies["logo"].Rules) {
 		t.Fatalf("a clean picture: %d %s", w.Code, w.Body)
 	}
 	at, _ := strconv.ParseInt(w.Header().Get("X-Anchor-Lab-Time"), 10, 64)
@@ -127,6 +127,42 @@ func TestJudgeRoute(t *testing.T) {
 		t.Errorf("a test picture was counted: %+v, then %+v", before, after)
 	}
 
+	// streamed: each rule asked as the model answers it, then the verdict, then the signature over
+	// all of it (StreamVersion); counted as one picture
+	delete(yes, "nudity")
+	yes["AI system"] = .9
+	before = sv.Counts.View()
+	streamed := req
+	streamed.Stream, streamed.Rules = true, []string{"sexual", "contact", "instructions"}
+	w = send(streamed, good, now, site)
+	lines := strings.Split(strings.TrimSuffix(w.Body.String(), "\n"), "\n")
+	if w.Code != 200 || w.Header().Get("X-Anchor-Lab-Stream") != StreamVersion || len(lines) != 5 {
+		t.Fatalf("a streamed picture: %d %q", w.Code, w.Body)
+	}
+	var a judge.Answer
+	if json.Unmarshal([]byte(lines[0]), &a); a.Rule != "sexual" || a.Yes {
+		t.Errorf("first line: %s", lines[0])
+	}
+	if json.Unmarshal([]byte(lines[2]), &a); a.Rule != "instructions" || !a.Yes {
+		t.Errorf("third line: %s", lines[2])
+	}
+	var end struct{ End judge.Verdict }
+	if json.Unmarshal([]byte(lines[3]), &end); end.End.OK || strings.Join(end.End.Flags, ",") != "instructions" || strings.Join(end.End.Asked, ",") != "sexual,contact,instructions" {
+		t.Errorf("the end: %s", lines[3])
+	}
+	var sig struct {
+		Sig  string
+		Time int64
+	}
+	signed := strings.Join(lines[:4], "\n") + "\n"
+	if json.Unmarshal([]byte(lines[4]), &sig); sig.Sig != SignAnswer(secret, sig.Time, "/v1/judge", []byte(signed)) {
+		t.Errorf("the stream isn't signed over what came before: %s", lines[4])
+	}
+	if after := sv.Counts.View(); after.No != before.No+1 {
+		t.Errorf("a streamed picture counted %+v, then %+v", before, after)
+	}
+	delete(yes, "AI system")
+
 	// the model not answering: a 503 with the sentence, the fixed word for which way, and the
 	// model server's own status, signed like any answer
 	down = true
@@ -157,7 +193,7 @@ func TestJudgeRoute(t *testing.T) {
 	rec := httptest.NewRecorder()
 	sv.ServeHTTP(rec, r)
 	var st JudgeStatus
-	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &st) != nil || st.V != JudgeStatusVersion || st.Up || st.State != "loading" || st.Model != judge.Model || len(st.Policies) != 1 || st.Policies[0] != "logo/1" {
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &st) != nil || st.V != JudgeStatusVersion || st.Up || st.State != "loading" || st.Model != judge.Model || len(st.Policies) != 1 || st.Policies[0] != "logo/2" {
 		t.Errorf("status: %d %s", rec.Code, rec.Body)
 	}
 	if st.Last == nil || st.Last.Why != judge.WhyRefused || st.Last.HTTP != 500 || time.Since(st.Last.At) > time.Minute {

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -44,7 +45,7 @@ func picture(t *testing.T, w, h int, kind string) string {
 // the limits. Anything else is refused before the model is asked.
 func TestCheck(t *testing.T) {
 	ok := Request{V: RequestVersion, ID: "u-12.ab_c", Policy: "logo", Image: picture(t, 64, 64, "png")}
-	if p, mime, raw, err := Check(ok); err != nil || p.Name != "logo/1" || mime != "image/png" || len(raw) == 0 {
+	if p, mime, raw, err := Check(ok); err != nil || p.Name != "logo/2" || mime != "image/png" || len(raw) == 0 {
 		t.Fatalf("a good request: %v %q %d %v", p.Name, mime, len(raw), err)
 	}
 	jp := ok
@@ -105,7 +106,7 @@ func TestJudge(t *testing.T) {
 	if _, ok := v.Scores["code"]; !ok || len(v.Scores) != len(Policies["logo"].Rules) {
 		t.Errorf("a score for each rule, the code rule's too: %+v", v.Scores)
 	}
-	if v.V != VerdictVersion || v.ID != "u1" || v.Policy != "logo/1" || v.Model != Model {
+	if v.V != VerdictVersion || v.ID != "u1" || v.Policy != "logo/2" || v.Model != Model {
 		t.Errorf("verdict's names: %+v", v)
 	}
 	answers = nil
@@ -316,6 +317,37 @@ func TestInstallAsksLikeAsk(t *testing.T) {
 	for _, want := range []string{`"model":"` + Model + `"`, `"content":"` + esc(system) + `"`, "<Instruct>: " + esc(p.Instruct) + `\n\n<Query>: ` + esc(p.Rules[4].Query) + `\n\n<Document>:`} {
 		if !strings.Contains(script, want) {
 			t.Errorf("models/install.sh doesn't ask %s", want)
+		}
+	}
+}
+
+// A request can name the rules it wants asked, and each answer is told as the model gives it, in
+// the policy's order (DESIGN.md, "Each check as it's answered").
+func TestJudgeEachAndRules(t *testing.T) {
+	r := Request{V: RequestVersion, ID: "u1", Policy: "logo", Image: picture(t, 16, 16, "png"), Rules: []string{"instructions", "sexual"}}
+	var asked []string
+	ask := func(_ context.Context, _, query, _ string, _ []byte) (float64, error) {
+		asked = append(asked, query)
+		if strings.Contains(query, "AI") {
+			return .9, nil
+		}
+		return .01, nil
+	}
+	var heard []string
+	v, err := JudgeEach(context.Background(), ask, r, func(a Answer) { heard = append(heard, fmt.Sprintf("%s:%v", a.Rule, a.Yes)) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 2 || strings.Join(heard, " ") != "sexual:false instructions:true" || strings.Join(v.Asked, ",") != "sexual,instructions" {
+		t.Errorf("asked %d, heard %v, verdict asked %v", len(asked), heard, v.Asked)
+	}
+	if v.OK || strings.Join(v.Flags, ",") != "instructions" || len(v.Scores) != 2 {
+		t.Errorf("verdict: %+v", v)
+	}
+	for _, bad := range [][]string{{"sexual", "sexual"}, {"nothing"}} {
+		r.Rules = bad
+		if _, err := Judge(context.Background(), ask, r); !errors.Is(err, ErrRules) {
+			t.Errorf("rules %v: %v", bad, err)
 		}
 	}
 }

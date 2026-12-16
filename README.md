@@ -296,13 +296,17 @@ the upload. It's signed with the command secret the way a command is, with a fir
 answer is signed like every answer the box gives:
 
 ```
-{"v":"anchor-lab-verdict/1","id":"u-7f3a","policy":"logo/1","ok":false,"flags":["contact"],
- "scores":{"code":0.04,"contact":0.98,"dangerous":0,"hate":0,"instructions":0.01,"sexual":0,"violence":0},
- "model":"shieldstral-1.0-3b","ms":9400}
+{"v":"anchor-lab-verdict/1","id":"u-7f3a","policy":"logo/2","ok":false,"flags":["contact"],
+ "scores":{"code":0.04,"contact":0.98,"dangerous":0,"hate":0,"instructions":0.01,"sexual":0,"steer":0.01,"violence":0},
+ "model":"shieldstral-1.0-3b","ms":9400,"asked":["sexual","violence","hate","dangerous","code","contact","instructions","steer"]}
 ```
 
-A policy is a short fixed list of yes-or-no questions (`judge.Policies`; `logo/1` has seven: sexual,
-violence, hate, dangerous, a QR code or barcode, contact details, and words addressed to an AI).
+A policy is a short fixed list of yes-or-no questions (`judge.Policies`; `logo/2` has eight: sexual,
+violence, hate, dangerous, a QR code or barcode, contact details, and two about words that try to
+trick, pressure or steer an AI that reads the picture). A request can name the `rules` it wants
+asked, and with `"stream": true` the box sends each rule's answer as the model gives it, a line at
+a time, then the verdict, then its signature over all of it (`stats.StreamVersion`; DESIGN.md,
+"Each check as it's answered").
 Each is put to
 Shieldstral 1.0 3B, a safety classifier in a model server of its own on the box
 (`llama-judge.service`; MODELS.md, "The judge"), which answers with one token. Only the weight it

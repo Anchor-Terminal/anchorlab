@@ -1168,6 +1168,18 @@ small, they use the standard library only, and they treat everything above as da
   written as -1 with no reason. The cell now sends the signal's name, and explore tells the
   model "It exited with status 3" or "it was ended by a signal (killed)". The evaluation's
   messages are left as they are, since what a model reads there is part of its score.
+- **A schema is shown to a model up to 16 KB (19 December 2026).**
+  A tool's input schema was shown to a model up to 3,000 bytes. In explore and the evaluation's
+  code mode the rest was cut, and in the evaluation's either mode a longer schema was offered as
+  an empty one. Anchor Terminal's own `search_tools` is 3,214 bytes, so every model scored in
+  either mode saw the site's main tool with no parameters. Vlad: "it can be more than 3k bytes",
+  and "we don't need to rerun all the tests". `gateway.SchemaShown` is now 16,000 bytes in all
+  three. In either mode, a schema over it is offered as its shape without its descriptions,
+  titles, examples and defaults (`gateway.Slim`), and only when even that is over is it offered
+  empty. The description says which, and the gateway still checks a call against the whole
+  schema. The evaluation also tells the model how its program ended, as explore does since 15
+  December. A score's Setup carries `schemas=16000`, so a score asked this way can be told from
+  one asked before. Scores already kept stay as they are, and nothing is run again.
 - **A big server's tools are described a batch at a time.** Vlad, 13 December 2026, with a
   builder's public list of 75 things an agent harness should check for: "On our harness on anchor
   lab, do we do all of these things when we test the endpoints?" Most of the list is for a chat
@@ -1538,6 +1550,11 @@ real run, because the page should be shaped by what the results look like.
   compile. The end-to-end run now makes one more call (echo, again) and the API run two more, and
   the tool that deletes is still never called. Not run: on the box, so how much time five calls
   add to a slow server isn't known yet.
+- Run, for schemas up to 16 KB (19 December 2026): `go test -short ./...`, `go test ./...` and
+  `./build.sh`. New tests: `TestSlim` (the words go at every level, an argument named
+  `description` stays, and the shape checks a call as the whole did) and
+  `TestNativeToolsSchemas` (a schema of 3,200 bytes offered whole, one long in words offered as
+  its shape, one long in shape offered empty). Not run on the box or with a real model.
 
 ## Open
 
@@ -1562,14 +1579,13 @@ real run, because the page should be shaped by what the results look like.
   on the router or the switch that doesn't depend on the box is still to do.
 - **How long transcripts are kept** on the box, and whether a sample is read by a person or a
   frontier model each week.
-- **The rest of the harness list.** Of what the 75 turned up, still open: in the evaluation's
-  either mode a tool whose schema is over 3,000 bytes is offered with an empty one, and Anchor
-  Terminal's own `search_tools` is 3,214 bytes, so every model scored so far has seen it with no
-  parameters. Fixing it changes what a model is scored on, so it waits for a decision on scoring
-  the models again. Also open, and looked at on 15 December: a tool's answer can imitate the
-  harness's own marks (`[cut here: …]`, the list of tools still to answer). The model is told
-  everything a tool returns is a stranger's, and a server that talks the model into stopping
-  only lowers its own score, so nothing changed for it.
+- **The rest of the harness list.** Of what the 75 turned up, still open: a tool's answer can
+  imitate the harness's own marks (`[cut here: …]`, the list of tools still to answer). Looked at
+  on 15 December. The model is told everything a tool returns is a stranger's, and a server that
+  talks the model into stopping only lowers its own score, so nothing changed for it.
+- **Evaluation scores from before 19 December.** They were asked with schemas cut at 3,000 bytes
+  and Anchor Terminal's `search_tools` offered empty in either mode. Vlad chose not to run them
+  again. Their Setup has no `schemas=` and says so.
 - **HTTP APIs, the rest.** The first item of this list is from before the lab could test one. It
   now reads an OpenAPI document in JSON or YAML and sends GET requests with path and query
   parameters (Decisions, "A plain HTTP API is tested the way an MCP server is" and "The harness

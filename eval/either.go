@@ -87,9 +87,20 @@ func nativeTools(tools []gateway.Tool) []brain.Tool {
 		if gateway.DryRun(t) {
 			desc += " (It changes something, so the lab always sends dryRun: true and nothing is changed.)"
 		}
+		// the whole schema, or its shape without its words when the whole is over the limit, or
+		// none when even that is: the model then writes the arguments from the description, and
+		// the gateway still checks them against the schema before the server is asked
 		params := json.RawMessage(`{"type":"object","properties":{}}`)
-		if len(t.InputSchema) > 0 && len(t.InputSchema) <= 3000 && json.Valid(t.InputSchema) {
-			params = t.InputSchema
+		if len(t.InputSchema) > 0 && json.Valid(t.InputSchema) {
+			switch slim := gateway.Slim(t.InputSchema); {
+			case len(t.InputSchema) <= gateway.SchemaShown:
+				params = t.InputSchema
+			case len(slim) <= gateway.SchemaShown:
+				params = slim
+				desc += " (Its schema is offered without its descriptions, to fit.)"
+			default:
+				desc += " (Its schema is too long to offer: a call is checked against it before it's sent.)"
+			}
 		}
 		out = append(out, brain.Tool{Type: "function", Function: brain.Function{Name: t.Name, Description: desc, Parameters: params}})
 	}

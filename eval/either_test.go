@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -247,5 +248,39 @@ func TestNativeAnswerCountsEveryCut(t *testing.T) {
 	}
 	if got := nativeAnswer(gateway.Reply{OK: true, Text: "short"}); got != "short" {
 		t.Errorf("an answer that's whole: %q", got)
+	}
+}
+
+// A schema is offered whole up to the limit, as its shape without its words past it, and as none
+// only when even the shape is too long, with the description saying which.
+func TestNativeToolsSchemas(t *testing.T) {
+	words := func(n int) string { return strings.Repeat("w", n) }
+	shape := func(props int) string {
+		var p []string
+		for i := 0; i < props; i++ {
+			p = append(p, fmt.Sprintf(`"argument_number_%04d":{"type":"string","description":"%s"}`, i, words(20)))
+		}
+		return `{"type":"object","properties":{` + strings.Join(p, ",") + `}}`
+	}
+	search := `{"type":"object","properties":{"q":{"type":"string","description":"` + words(3100) + `"}},"required":["q"]}` // about search_tools' 3,214 bytes
+	wordy := `{"type":"object","properties":{"q":{"type":"string","description":"` + words(gateway.SchemaShown) + `"}},"required":["q"]}`
+	huge := shape(600) // its shape alone is over the limit
+	tools := []gateway.Tool{
+		{Name: "search", InputSchema: json.RawMessage(search)},
+		{Name: "wordy", InputSchema: json.RawMessage(wordy)},
+		{Name: "huge", InputSchema: json.RawMessage(huge)},
+	}
+	got := map[string]brain.Function{}
+	for _, nt := range nativeTools(tools) {
+		got[nt.Function.Name] = nt.Function
+	}
+	if string(got["search"].Parameters) != search || strings.Contains(got["search"].Description, "schema") {
+		t.Errorf("a schema of 3,200 bytes wasn't offered whole: %.80s", got["search"].Parameters)
+	}
+	if string(got["wordy"].Parameters) != `{"properties":{"q":{"type":"string"}},"required":["q"],"type":"object"}` || !strings.Contains(got["wordy"].Description, "without its descriptions") {
+		t.Errorf("a schema long in words: %s, %q", got["wordy"].Parameters, got["wordy"].Description)
+	}
+	if string(got["huge"].Parameters) != `{"type":"object","properties":{}}` || !strings.Contains(got["huge"].Description, "too long to offer") {
+		t.Errorf("a schema long in shape: %.80s, %q", got["huge"].Parameters, got["huge"].Description)
 	}
 }

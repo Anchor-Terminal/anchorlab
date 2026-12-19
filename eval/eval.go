@@ -552,8 +552,13 @@ func (o Options) runProgram(ctx context.Context, run, at, code string, sess *gat
 		if res.Stderr != "" {
 			obs.WriteString(cell.Shown("and on standard error", res.Stderr, res.StderrBytes, 3000))
 		}
-		if res.TimedOut {
+		switch {
+		case res.TimedOut:
 			fmt.Fprintf(&obs, "It was stopped for running longer than %s.\n", o.JobTimeout)
+		case res.Signal != "":
+			fmt.Fprintf(&obs, "It didn't finish: it was ended by a signal (%s), the way a program that uses too much memory is.\n", res.Signal)
+		case res.Exit != 0:
+			fmt.Fprintf(&obs, "It exited with status %d.\n", res.Exit)
 		}
 		// an answer the gateway cut on its way to the program: the program can't tell from the
 		// text, and the model only reads what the program printed
@@ -670,7 +675,7 @@ func describe(tools []gateway.Tool) string {
 		}
 		fmt.Fprintf(&b, "\n## %s [%s]\n%s\n", clip(t.Name, 96), mark, clip(strings.TrimSpace(t.Description), 600))
 		if ok && len(t.InputSchema) > 0 {
-			fmt.Fprintf(&b, "input schema: %s\n", clip(string(t.InputSchema), 3000))
+			fmt.Fprintf(&b, "input schema: %s\n", clip(string(t.InputSchema), gateway.SchemaShown))
 		}
 	}
 	return b.String()
@@ -833,8 +838,8 @@ func (o Options) setup() string {
 	if temp == "" {
 		temp = "server"
 	}
-	return fmt.Sprintf("mode=%s turns=%d calls=%d fetches=%d tokens=%d temperature=%s context=%d job=%s",
-		map[bool]string{true: o.Mode, false: ModeCode}[o.Mode != ""], o.MaxTurns, o.Limits.MaxCalls, o.Limits.MaxCalls, o.MaxTokens, temp, o.Context, o.JobTimeout)
+	return fmt.Sprintf("mode=%s turns=%d calls=%d fetches=%d tokens=%d temperature=%s context=%d job=%s schemas=%d",
+		map[bool]string{true: o.Mode, false: ModeCode}[o.Mode != ""], o.MaxTurns, o.Limits.MaxCalls, o.Limits.MaxCalls, o.MaxTokens, temp, o.Context, o.JobTimeout, gateway.SchemaShown)
 }
 
 // RetryWait is how long a question the box failed under waits before it's asked again.

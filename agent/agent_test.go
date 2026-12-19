@@ -360,7 +360,7 @@ func TestListingBatches(t *testing.T) {
 		t.Errorf("30 tools of 3,000 characters each: %d batches, %d in the first", l.batches, len(l.first))
 	}
 	// and what a description or a schema loses to its limit is said
-	long := block(gateway.Tool{Name: "t", Description: strings.Repeat("d", 520), InputSchema: json.RawMessage(`{"type":"object","description":"` + strings.Repeat("x", 3100) + `"}`)})
+	long := block(gateway.Tool{Name: "t", Description: strings.Repeat("d", 520), InputSchema: json.RawMessage(`{"type":"object","description":"` + strings.Repeat("x", gateway.SchemaShown+100) + `"}`)})
 	if !strings.Contains(long, "ddd [cut here: 20 more characters]\n") || !strings.Contains(long, "xxx [cut here: 134 more characters]\n") {
 		t.Errorf("a long description and schema: %.80s … %.60s", long, long[len(long)-60:])
 	}

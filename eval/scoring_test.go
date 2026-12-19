@@ -155,7 +155,7 @@ func TestUncertainty(t *testing.T) {
 func TestSetup(t *testing.T) {
 	o := Options{Mode: ModeEither, MaxTurns: 32, MaxTokens: 16384, Context: 131072}
 	o.Limits.MaxCalls = 200
-	if got := o.setup(); got != "mode=either turns=32 calls=200 fetches=200 tokens=16384 temperature=server context=131072 job=0s" {
+	if got := o.setup(); got != "mode=either turns=32 calls=200 fetches=200 tokens=16384 temperature=server context=131072 job=0s schemas=16000" {
 		t.Errorf("setup: %s", got)
 	}
 	o.Temperature = "0.6"

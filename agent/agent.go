@@ -584,7 +584,7 @@ func block(t gateway.Tool) string {
 	}
 	b := fmt.Sprintf("\n## %s [%s]\n%s\n", clip(t.Name, 96), mark, clip(strings.TrimSpace(t.Description), 500))
 	if ok && len(t.InputSchema) > 0 {
-		b += fmt.Sprintf("input schema: %s\n", clip(string(t.InputSchema), 3000))
+		b += fmt.Sprintf("input schema: %s\n", clip(string(t.InputSchema), gateway.SchemaShown))
 	}
 	return b
 }

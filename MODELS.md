@@ -17,7 +17,7 @@ picks for that machine with llama.cpp, for agents and tool calling.
 | `gemma-4-26b-a4b` | [Gemma 4 26B A4B IT](https://www.anchorterminal.com/tools/gemma-4-26b-a4b-it) | Q4_0 QAT, Google | 14.4 GB | ~58.1 tokens/s |
 | `glm-4.7-flash` | [GLM-4.7-Flash](https://www.anchorterminal.com/tools/glm-4-7-flash) | Q8_0, ggml-org | 31.8 GB | ~52.3 tokens/s |
 | `qwen3.6-35b-a3b` | [Qwen3.6-35B-A3B](https://www.anchorterminal.com/tools/qwen3-6-35b-a3b) | Q8_0, ggml-org | 36.9 GB | ~51.7 tokens/s |
-| `qwen4-35b-a3b` | Qwen4-35B-A3B | Q8_0, ggml-org, 3 files | 49.0 GB | not estimated yet |
+| `qwen4-35b-a3b` | [Qwen4-35B-A3B](https://www.anchorterminal.com/tools/qwen4-35b-a3b) | Q8_0, ggml-org, 3 files | 49.0 GB | not estimated yet |
 | `gpt-oss-120b` | [gpt-oss-120b](https://www.anchorterminal.com/tools/gpt-oss-120b) | MXFP4, ggml-org | 63.4 GB | ~58.3 tokens/s |
 | `qwen3.8-flash-next` | [Qwen3.8-Flash-Next](https://www.anchorterminal.com/tools/qwen3-8-flash-next) | IQ3_XXS, ISTA-DASLab, 2 files | 75.8 GB | not estimated yet |
 | `nemotron-3-super-120b-a12b` | [Nemotron 3 Super 120B A12B](https://www.anchorterminal.com/tools/nemotron-3-super-120b-a12b) | UD-Q4_K_S, unsloth, 3 files | 79.0 GB | not estimated yet |

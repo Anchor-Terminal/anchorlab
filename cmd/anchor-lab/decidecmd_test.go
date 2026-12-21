@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Anchor-Terminal/anchorlab/decide"
 )
 
 // The command over the public sample, against a stand-in for llama.cpp's server: a run that stopped
@@ -120,11 +122,24 @@ func TestDecideAsk(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"answers": answers})
 	}))
 	defer srv.Close()
-	out := t.TempDir()
+	out, state := t.TempDir(), t.TempDir()
 	for _, m := range []string{"kev-0.8b", "d3-nano"} {
-		if err := decideCmd([]string{"-set", "ask", "-model", m, "-url", srv.URL, "-out", out}); err != nil {
+		if err := decideCmd([]string{"-set", "ask", "-model", m, "-url", srv.URL, "-out", out, "-state", state}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// the copy for the admin page: the stats service reads it (stats.decideCards)
+	cb, err := os.ReadFile(filepath.Join(state, "decide", "ask", "d3-nano.json"))
+	var card decide.Card
+	if err != nil || json.Unmarshal(cb, &card) != nil || card.V != decide.CardVersion || card.Model != "d3-nano" || card.Cases < 150 || len(card.Test) != 15 {
+		t.Errorf("the card: %v %s", err, cb)
+	}
+	if fi, err := os.Stat(filepath.Join(state, "decide", "ask")); err != nil || fi.Mode().Perm()&0o070 != 0o070 {
+		t.Errorf("the cards' folder isn't the group's to write: %v %v", fi.Mode(), err)
+	}
+	// with nowhere to keep the copy (a file where its folder would go), the run still ends well
+	if err := decideCmd([]string{"-set", "ask", "-model", "d3-nano", "-url", srv.URL, "-out", out, "-state", filepath.Join(out, "ask", "d3-nano.ndjson")}); err != nil {
+		t.Errorf("no state: %v", err)
 	}
 	b, err := os.ReadFile(filepath.Join(out, "ask", "d3-nano.ndjson"))
 	if err != nil {

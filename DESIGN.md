@@ -1314,6 +1314,17 @@ small, they use the standard library only, and they treat everything above as da
     tune none of them, so a public set can't flatter a model of ours, and the set is better where
     the command that runs it is: the box runs it with no file to copy over, and anyone can see how
     the choice was made. If a publisher trains on it, real questions replace it.
+  - *The admin page sees the decision models* (21 December 2026). Quynh asked to see the test on
+    the admin page. Each model's reading of the ask set is kept as a card,
+    `/var/lib/anchor-lab/decide/ask/<model>.json` (`decide.WriteCard`), and `anchor-lab stats` sends
+    the cards in a new field of its answer, `decide`. The field is new and means nothing that was
+    there before, so the format stays `anchor-lab-stats/1`: a site that doesn't know it ignores it.
+    A card is numbers and names from fixed lists (the set, a model in models.txt, Reading's
+    measures), like everything else that leaves the box, and the stats service checks each again.
+    The answers themselves stay in `private/`. The folder is the `anchorlab` group's, made by
+    install.sh, because the command runs as a person and the stats service as a user of its own,
+    and the stats service can't read anyone's home. A set of someone's own isn't sent: its name
+    isn't a word from a fixed list.
   - *The site's measures are scored here* (`decide/reading.go`), as Go, so the repository stays
     standard library only. They were a Python script in the site's repository, and the Go gives the
     same counts and lines as it did on every saved run, checked before the script was taken out.

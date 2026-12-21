@@ -25,6 +25,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Anchor-Terminal/anchorlab/decide"
 	"github.com/Anchor-Terminal/anchorlab/journal"
 	"github.com/Anchor-Terminal/anchorlab/models"
 	"github.com/Anchor-Terminal/anchorlab/seal"
@@ -85,6 +86,9 @@ type Stats struct {
 	// Judged is the count of the pictures the box has judged for the site (judged.go), nil on a
 	// box that judges none
 	Judged *Judged `json:"judged,omitempty"`
+	// Decide is how each decision model read Anchor Terminal's questions on the test cases, as
+	// anchor-lab decide -set ask last left it (decide.go): absent until one has been through them
+	Decide []decide.Card `json:"decide,omitempty"`
 }
 
 // Current is the run in progress.
@@ -306,6 +310,7 @@ func Collect(c Config) Stats {
 		s.ModelUp = &up
 	}
 	s.Box, s.Keys = boxKey(c), keysHeld(c.State)
+	s.Decide = decideCards(c.State)
 	if c.Root == "" { // not in tests, which have no model server
 		s.Models = modelList(c.ModelURL)
 		s.ModelSizes = sizesOf(s.Models)

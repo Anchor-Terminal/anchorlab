@@ -480,6 +480,12 @@ there's more than one. Part of d3 nano's, from a Mac:
 
 MODELS.md, "The decision models", has every model's.
 
+The site's admin page shows them too, on its Lab tab. After each model, the command keeps a copy of
+its scores on the test cases in `/var/lib/anchor-lab/decide/ask/<model>.json` (`-state` moves it),
+a folder the `anchorlab` group can write to, and the stats service sends the copies with the rest
+of the lab's numbers. Only numbers and the measures' names go: no question and no answer. A set of
+your own isn't sent.
+
 The categories and their use cases are the site's as they were on 20 December 2026. When the site's
 change, the set is written again from them, and answers to the old one aren't added to.
 

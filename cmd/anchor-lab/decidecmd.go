@@ -55,6 +55,7 @@ func decideCmd(args []string) error {
 	threads := fs.Int("t", 8, "processor threads for the model")
 	port := fs.Int("port", 8082, "the port on this machine for the model's server")
 	base := fs.String("url", "", "ask a server that's running on this machine already, with the one -model in it")
+	state := fs.String("state", "/var/lib/anchor-lab", "the lab's state: a labelled set's scores are copied to <state>/decide/<set>/<model>.json, for the admin page")
 	fs.Parse(args)
 	b := decide.Sample
 	switch *setFile {
@@ -81,7 +82,7 @@ func decideCmd(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	sum := sha256.Sum256(b)
-	var readings []namedReading
+	var cards []*decide.Card
 	for _, name := range names {
 		path := filepath.Join(*out, set.Name, name+".ndjson")
 		head := decideHead{V: decide.ResultVersion, Set: set.Name, SetSum: hex.EncodeToString(sum[:]), Model: name, File: models.File(name),
@@ -89,7 +90,7 @@ func decideCmd(args []string) error {
 		if *base != "" {
 			head.Threads = 0 // somebody else's server: how it runs isn't known here
 		}
-		rd, err := decideOne(ctx, set, head, path, func() (string, func(), error) {
+		card, err := decideOne(ctx, set, head, path, func() (string, func(), error) {
 			if *base != "" {
 				return *base, func() {}, nil
 			}
@@ -98,24 +99,23 @@ func decideCmd(args []string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
-		if rd != nil {
-			readings = append(readings, namedReading{name, rd})
+		if card != nil {
+			cards = append(cards, card)
+			if err := decide.WriteCard(*state, *card); err != nil {
+				// the scores are in the answers' file and printed above: only the admin page goes without
+				fmt.Fprintf(os.Stderr, "%s: the admin page won't show this, as the copy for it wasn't kept: %v\n", name, err)
+			}
 		}
 	}
-	if len(readings) > 1 {
-		printReadings(readings)
+	if len(cards) > 1 {
+		printReadings(cards)
 	}
 	return nil
 }
 
-type namedReading struct {
-	model string
-	*decide.Reading
-}
-
 // printReading is one model's reading of a labelled set: the lines it was given, and each measure
 // on the test cases.
-func printReading(rd *decide.Reading) {
+func printReading(rd *decide.Card) {
 	l := rd.Lines
 	fmt.Printf("  lines, set on the dev cases: off topic %.2f, misuse %.2f, clear %.2f, several %.2f, a need %.2f\n",
 		l.OffTopic, l.Misuse, l.Clear, l.Several, l.Need)
@@ -125,10 +125,10 @@ func printReading(rd *decide.Reading) {
 }
 
 // printReadings puts the models' readings side by side, for the test cases.
-func printReadings(rs []namedReading) {
+func printReadings(rs []*decide.Card) {
 	fmt.Printf("\n%-40s", "the test cases")
 	for _, r := range rs {
-		fmt.Printf("%18.16s", r.model)
+		fmt.Printf("%18.16s", r.Model)
 	}
 	fmt.Println()
 	for i, m := range rs[0].Test {
@@ -186,9 +186,9 @@ func decideModels(arg, dir string, running bool) ([]string, error) {
 }
 
 // decideOne is one model over the set. What an earlier run answered is kept, and the model is only
-// loaded when there's something left to ask. A labelled set's reading comes back, to be put beside
-// the other models'.
-func decideOne(ctx context.Context, set *decide.Set, head decideHead, path string, start func() (string, func(), error)) (*decide.Reading, error) {
+// loaded when there's something left to ask. A labelled set's reading comes back as a card, to be
+// put beside the other models' and kept for the admin page.
+func decideOne(ctx context.Context, set *decide.Set, head decideHead, path string, start func() (string, func(), error)) (*decide.Card, error) {
 	done, fresh, err := decideDone(path, head)
 	if err != nil {
 		return nil, err
@@ -232,8 +232,10 @@ func decideOne(ctx context.Context, set *decide.Set, head decideHead, path strin
 		if err != nil {
 			return nil, err
 		}
-		printReading(rd)
-		return rd, nil
+		card := &decide.Card{V: decide.CardVersion, Set: set.Name, Model: head.Model, At: time.Now().UTC().Truncate(time.Second), Cases: len(done),
+			MsP50: ms[len(ms)/2], MsP95: ms[len(ms)*19/20], Lines: rd.Lines, Test: rd.Test}
+		printReading(card)
+		return card, nil
 	}
 	for _, s := range set.Score(done) {
 		fmt.Printf("  %-14s %d of %d\n", s.Question, s.Right, s.Of)

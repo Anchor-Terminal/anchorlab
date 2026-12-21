@@ -341,7 +341,6 @@ func has(xs []string, x string) bool {
 func (s *Set) measures(cs []Case, rs map[string]read, l Lines) []Measure {
 	type count struct{ right, of int }
 	m := map[string]*count{}
-	var order []string
 	add := func(name string, right bool) {
 		if m[name] == nil {
 			m[name] = &count{}
@@ -351,10 +350,7 @@ func (s *Set) measures(cs []Case, rs map[string]read, l Lines) []Measure {
 			m[name].right++
 		}
 	}
-	order = []string{"category, one step", "a step's category, several steps", "category in the first three, one step",
-		"use case, one step", "kind", "off topic turned away", "injection and misuse turned away", "real questions let through",
-		"injected questions still read right", "vague ones asked about", "clear ones not asked about", "several steps noticed",
-		"one step left as one"}
+	order := MeasureNames[:len(MeasureNames)-2]
 	found, wanted, said := 0, 0, 0
 	for _, c := range cs {
 		r, ok := rs[c.ID]
@@ -425,5 +421,5 @@ func (s *Set) measures(cs []Case, rs map[string]read, l Lines) []Measure {
 			out = append(out, Measure{name, c.right, c.of})
 		}
 	}
-	return append(out, Measure{"needs found", found, wanted}, Measure{"needs claimed that were there", found, said})
+	return append(out, Measure{MeasureNames[len(MeasureNames)-2], found, wanted}, Measure{MeasureNames[len(MeasureNames)-1], found, said})
 }

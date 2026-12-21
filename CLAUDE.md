@@ -26,9 +26,13 @@ private bench set.
   Vlad or Quynh merges. Never push to main. Base every pull request on main, never on another
   pull request's branch: a stacked one merged after its base goes into a branch that's deleted,
   and never reaches main (#4 did, on 17 November 2026).
-- Commits and pull requests are in Vlad's name: author `Vlad Cealicu <me@vladcealicu.com>`, no
-  `Co-Authored-By` or session lines in commit messages, and no "Generated with" footer in a pull
-  request's description.
+- Commit as whoever runs the session. This repository is public, so a commit never carries a
+  personal address that isn't public already:
+  - `superkova` is Quynh: `Quynh Tran-Thanh <217777531+superkova@users.noreply.github.com>`, the
+    GitHub noreply address, set in the clone's own config. Never a personal email.
+  - Anything else is Vlad: author `Vlad Cealicu <me@vladcealicu.com>`.
+- Either way, no `Co-Authored-By` or session lines in commit messages, and no "Generated with"
+  footer in a pull request's description.
 - `private/` is ignored by git, apart from its README and `settings.example.env`. Results,
   transcripts, our settings and anything else that's ours go there, never anywhere else.
 - MODELS.md and `models/` are how the models run. A new model or build is a line in

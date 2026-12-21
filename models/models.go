@@ -33,7 +33,8 @@ func Sizes() map[string]int64 {
 const Judge = "shieldstral-1.0-3b"
 
 // decideFolder is where the decision models are in the models folder, and how models.txt marks one.
-// They have no preset either: `anchor-lab decide` loads each in a server of its own.
+// They have presets, so the router can load one for the harness, and nothing that wants a model
+// that writes may be given one (IsDecide).
 const decideFolder = "decide/"
 
 // Decide is the decision models in models.txt, in its order.
@@ -45,6 +46,16 @@ func Decide() []string {
 		}
 	}
 	return out
+}
+
+// IsDecide says whether a model is a decision model: one that picks from options and writes nothing.
+func IsDecide(model string) bool {
+	for _, m := range Decide() {
+		if m == model {
+			return true
+		}
+	}
+	return false
 }
 
 // Path is where a model's first file is in the models folder: "" for a model that isn't in the list.

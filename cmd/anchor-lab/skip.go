@@ -54,7 +54,7 @@ func wasSkipped(ctx, wctx context.Context, err error) bool {
 	return err != nil && ctx.Err() == nil && errors.Is(context.Cause(wctx), errSkipped)
 }
 
-// skipQueued drops the evaluations and benches waiting in the inbox that a skip asked for after
+// skipQueued drops the evaluations, benches and decision runs waiting in the inbox that a skip asked for after
 // they were queued, and then removes the skip requests. It runs between two pieces of work, when
 // nothing is running for a skip to stop, so a skip never waits for a model that isn't coming.
 func skipQueued(j *journal.Journal, state string) {
@@ -65,7 +65,7 @@ func skipQueued(j *journal.Journal, state string) {
 	for _, q := range []struct {
 		kind string
 		reqs func(string) ([]string, []string)
-	}{{"eval", journal.EvalRequests}, {"bench", journal.BenchRequests}} {
+	}{{"eval", journal.EvalRequests}, {"bench", journal.BenchRequests}, {"decide", journal.DecideRequests}} {
 		models, reqs := q.reqs(state)
 		for i, m := range models {
 			if at, ok := asked[m]; ok && journal.RequestAt(reqs[i]) <= at {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Anchor-Terminal/anchorlab/journal"
+	"github.com/Anchor-Terminal/anchorlab/models"
 	"github.com/Anchor-Terminal/anchorlab/seal"
 )
 
@@ -214,5 +215,35 @@ func TestForcedEvalCommand(t *testing.T) {
 	_, files := journal.EvalRequests(state)
 	if len(files) != 1 || !journal.EvalForced(files[0]) {
 		t.Errorf("requests %q", files)
+	}
+}
+
+// The ask set from the admin page: one decision model, or all of them, and nothing else; and a
+// decision model is never given to what needs a model that writes.
+func TestDecideCommand(t *testing.T) {
+	state := t.TempDir()
+	os.MkdirAll(filepath.Join(state, "inbox"), 0o770)
+	sv := &Server{Config: Config{State: state, Root: state}}
+	if did, err := sv.do(Command{V: CommandVersion, Do: "decide", Model: "d3-nano"}); err != nil || did != "queued the ask set for d3-nano" {
+		t.Fatalf("one: %q %v", did, err)
+	}
+	if ms, _ := journal.DecideRequests(state); len(ms) != 1 || ms[0] != "d3-nano" {
+		t.Fatalf("queued %q", ms)
+	}
+	if _, err := sv.do(Command{V: CommandVersion, Do: "decide", Model: "all"}); err != nil {
+		t.Fatal(err)
+	}
+	if ms, _ := journal.DecideRequests(state); len(ms) != len(models.Decide()) {
+		t.Errorf("all: queued %q", ms)
+	}
+	for _, m := range []string{"", "gpt-oss-120b", "../../etc/passwd"} {
+		if _, err := sv.do(Command{V: CommandVersion, Do: "decide", Model: m}); err == nil {
+			t.Errorf("decide with %q was taken", m)
+		}
+	}
+	for _, do := range []string{"bench", "eval", "model", "retest"} {
+		if _, err := sv.do(Command{V: CommandVersion, Do: do, Model: "d3-nano", Slugs: []string{"*"}}); err == nil {
+			t.Errorf("%s with a decision model was taken", do)
+		}
 	}
 }

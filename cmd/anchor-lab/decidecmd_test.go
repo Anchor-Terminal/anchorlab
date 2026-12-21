@@ -1,15 +1,20 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Anchor-Terminal/anchorlab/decide"
+	"github.com/Anchor-Terminal/anchorlab/journal"
+	"github.com/Anchor-Terminal/anchorlab/models"
 )
 
 // The command over the public sample, against a stand-in for llama.cpp's server: a run that stopped
@@ -73,11 +78,16 @@ func TestDecide(t *testing.T) {
 	if err := decideCmd(args); err == nil || !strings.Contains(err.Error(), "another version of the set") {
 		t.Errorf("answers to another set: %v", err)
 	}
+	here := t.TempDir() // a models folder with the one model in it
+	file := filepath.Join(here, models.Path("kev-0.8b"))
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	os.WriteFile(file, nil, 0o600)
 	for what, bad := range map[string][]string{
-		"no model":                {"-url", srv.URL},
-		"a model there isn't":     {"-model", "gpt-oss-120b", "-url", srv.URL},
-		"a server somewhere else": {"-model", "kev-0.8b", "-url", "http://example.com:8082"},
-		"a model that isn't here": {"-model", "kev-0.8b", "-models", out},
+		"no model":                 {"-url", srv.URL},
+		"a model there isn't":      {"-model", "gpt-oss-120b", "-url", srv.URL},
+		"a server somewhere else":  {"-model", "kev-0.8b", "-url", "http://example.com:8082"},
+		"a model that isn't here":  {"-model", "kev-0.8b", "-models", out},
+		"the sample without -here": {"-model", "kev-0.8b", "-models", here},
 	} {
 		if err := decideCmd(append(bad, "-out", t.TempDir())); err == nil {
 			t.Errorf("%s was taken", what)
@@ -147,5 +157,194 @@ func TestDecideAsk(t *testing.T) {
 	}
 	if lines := strings.Count(string(b), "\n"); cases != 2*(lines-1) || lines < 150 || usecases == 0 {
 		t.Errorf("%d cases asked, %d use cases, %d lines", cases, usecases, lines)
+	}
+}
+
+// askRouter is a stand-in for the lab's model server: it answers the ask set for the model a
+// request names, and runs at before each answer with how many it has been asked for that model.
+func askRouter(t *testing.T, at func(model string, n int)) (*httptest.Server, map[string]int) {
+	t.Helper()
+	asked := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model     string
+			Questions map[string]struct {
+				Type     string
+				Criteria map[string]string
+			}
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		if r.URL.Path != "/v1/systemone" || !models.IsDecide(req.Model) {
+			http.Error(w, "model not found", http.StatusBadRequest)
+			return
+		}
+		asked[req.Model]++
+		if at != nil {
+			at(req.Model, asked[req.Model])
+		}
+		answers := map[string]any{}
+		for n, q := range req.Questions {
+			if q.Type == "noul" {
+				answers[n] = map[string]any{"noul": 0.3}
+				continue
+			}
+			p := map[string]float64{}
+			for o := range q.Criteria {
+				p[o] = 0.01
+			}
+			answers[n] = map[string]any{"probabilities": p}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"answers": answers})
+	}))
+	t.Cleanup(srv.Close)
+	return srv, asked
+}
+
+func askCard(state, model string) (c decide.Card, ok bool) {
+	b, err := os.ReadFile(filepath.Join(state, "decide", "ask", model+".json"))
+	return c, err == nil && json.Unmarshal(b, &c) == nil
+}
+
+func labEvents(t *testing.T, state string) string {
+	t.Helper()
+	paths, _ := filepath.Glob(filepath.Join(state, "events", "*.ndjson"))
+	var out string
+	for _, p := range paths {
+		b, _ := os.ReadFile(p)
+		out += string(b)
+	}
+	return out
+}
+
+// anchor-lab decide -set ask asks the lab, and starts nothing in the terminal; the harness runs it
+// through its own model server and keeps the card, marked as run on the GPU.
+func TestDecideThroughTheHarness(t *testing.T) {
+	state, j := skipState(t)
+	dir := t.TempDir()
+	for _, m := range []string{"kev-0.8b", "d3-nano"} {
+		p := filepath.Join(dir, models.Path(m))
+		os.MkdirAll(filepath.Dir(p), 0o700)
+		os.WriteFile(p, nil, 0o600)
+	}
+	if err := decideCmd([]string{"-set", "ask", "-model", "all", "-models", dir, "-state", state, "-llama", "/nonexistent", "-out", t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := journal.DecideRequests(state); len(m) != 2 {
+		t.Fatalf("queued %q", m)
+	}
+	journal.QueueDecide(state, "gpt-oss-120b") // not a decision model
+	srv, asked := askRouter(t, nil)
+	decideQueued(context.Background(), j, state, srv.URL+"/v1")
+	if m, _ := journal.DecideRequests(state); len(m) != 0 {
+		t.Errorf("left waiting: %q", m)
+	}
+	for _, m := range []string{"kev-0.8b", "d3-nano"} {
+		if c, ok := askCard(state, m); !ok || c.On != "gpu" || c.Cases < 150 || len(c.Test) != 15 {
+			t.Errorf("%s's card: %v %+v", m, ok, c)
+		}
+	}
+	ev := labEvents(t, state)
+	if strings.Count(ev, `"decide.start"`) != 2 || strings.Count(ev, `"decide.end"`) != 2 || strings.Count(ev, `"decide.refused"`) != 1 {
+		t.Errorf("events:\n%s", ev)
+	}
+	// asked for again, it runs again
+	was := asked["d3-nano"]
+	journal.QueueDecide(state, "d3-nano")
+	decideQueued(context.Background(), j, state, srv.URL+"/v1")
+	if asked["d3-nano"] != 2*was {
+		t.Errorf("a second run asked %d, the first %d", asked["d3-nano"]-was, was)
+	}
+}
+
+// A pause stops a decision run part way: the request stays, no card is written, and after the
+// pause it goes on from the answers it kept.
+func TestDecidePaused(t *testing.T) {
+	defer func(d time.Duration) { pauseEvery = d }(pauseEvery)
+	pauseEvery = 5 * time.Millisecond
+	state, j := skipState(t)
+	hold := true
+	srv, asked := askRouter(t, func(_ string, n int) {
+		if hold && n == 40 {
+			journal.Pause(state, time.Now().Add(time.Hour))
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
+	journal.QueueDecide(state, "kev-4b")
+	ctx, cancel := pausable(context.Background(), state)
+	decideQueued(ctx, j, state, srv.URL)
+	cancel(nil)
+	if n := asked["kev-4b"]; n > 41 {
+		t.Errorf("asked %d after the pause", n-40)
+	}
+	if m, _ := journal.DecideRequests(state); len(m) != 1 || !strings.Contains(labEvents(t, state), `"decide.paused"`) {
+		t.Errorf("waiting %q, events:\n%s", m, labEvents(t, state))
+	}
+	if _, ok := askCard(state, "kev-4b"); ok {
+		t.Error("a card from half a run")
+	}
+	hold = false
+	journal.Resume(state)
+	first := asked["kev-4b"]
+	ctx, cancel = pausable(context.Background(), state)
+	defer cancel(nil)
+	decideQueued(ctx, j, state, srv.URL)
+	if _, ok := askCard(state, "kev-4b"); !ok {
+		t.Fatal("no card after the pause")
+	}
+	whole, wasked := askRouter(t, nil)
+	other, oj := skipState(t)
+	journal.QueueDecide(other, "kev-4b")
+	decideQueued(context.Background(), oj, other, whole.URL)
+	if second := asked["kev-4b"] - first; second >= wasked["kev-4b"]-20 {
+		t.Errorf("asked %d after the pause, and a whole run is %d: it started again", second, wasked["kev-4b"])
+	}
+}
+
+// Skip on the Lab tab stops a decision run and moves on to the next.
+func TestDecideSkipped(t *testing.T) {
+	defer func(d time.Duration) { skipEvery = d }(skipEvery)
+	skipEvery = 5 * time.Millisecond
+	state, j := skipState(t)
+	srv, _ := askRouter(t, func(m string, n int) {
+		if m == "kev-4b" && n == 10 {
+			journal.QueueSkip(state, "kev-4b")
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
+	journal.QueueDecide(state, "kev-4b")
+	time.Sleep(time.Millisecond)
+	journal.QueueDecide(state, "d3-lite")
+	decideQueued(context.Background(), j, state, srv.URL)
+	_, skipped := askCard(state, "kev-4b")
+	_, next := askCard(state, "d3-lite")
+	if m, _ := journal.DecideRequests(state); skipped || !next || len(m) != 0 {
+		t.Errorf("the skipped one's card %v, the next one's %v, waiting %q", skipped, next, m)
+	}
+}
+
+// A run in a terminal waits for a pause, stops at one, and goes on after it.
+func TestOutsidePauses(t *testing.T) {
+	defer func(d time.Duration) { pauseEvery = d }(pauseEvery)
+	pauseEvery = 5 * time.Millisecond
+	state, _ := skipState(t)
+	runs := 0
+	card, err := outsidePauses(context.Background(), state, func(ctx context.Context) (*decide.Card, error) {
+		if runs++; runs == 1 {
+			journal.Pause(state, time.Now().Add(time.Hour))
+			<-ctx.Done()
+			time.AfterFunc(50*time.Millisecond, func() { journal.Resume(state) })
+			return nil, ctx.Err()
+		}
+		if _, ok := journal.PausedUntil(state, time.Now()); ok {
+			t.Error("it ran during the pause")
+		}
+		return &decide.Card{Model: "d3-nano"}, nil
+	})
+	if err != nil || card == nil || runs != 2 {
+		t.Errorf("%v %v after %d runs", card, err, runs)
+	}
+	failed := errors.New("out of memory")
+	if _, err := outsidePauses(context.Background(), state, func(context.Context) (*decide.Card, error) { return nil, failed }); err != failed {
+		t.Errorf("a failure of its own: %v", err)
 	}
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/Anchor-Terminal/anchorlab/brain"
 	"github.com/Anchor-Terminal/anchorlab/journal"
+	"github.com/Anchor-Terminal/anchorlab/models"
 )
 
 // modelCmd is which model the lab uses, and switching it when we decide (MODELS.md). No sudo: the
@@ -164,6 +165,9 @@ func serverModels(server string) ([]serverModel, error) {
 	}
 	var out []serverModel
 	for _, m := range list.Data {
+		if models.IsDecide(m.ID) {
+			continue // it writes nothing, so the lab can't test with it: anchor-lab decide
+		}
 		st := "available"
 		var s struct {
 			Value  string `json:"value"`

@@ -35,7 +35,7 @@ mv -f /usr/local/bin/anchor-lab.new /usr/local/bin/anchor-lab
 install -d -o anchorlab -g anchorlab -m 0750 /var/lib/anchor-lab
 install -d -o anchorlab -g anchorlab -m 2770 /var/lib/anchor-lab/inbox
 install -d -o anchorlab -g anchorlab -m 2770 /var/lib/anchor-lab/inbox/keys
-# anchor-lab decide's scores, for the admin page: written by whoever in the group runs it, read by the stats service
+# anchor-lab decide's scores, for the admin page: written by the harness, or by whoever in the group runs one with -here, read by the stats service
 install -d -o anchorlab -g anchorlab -m 2770 /var/lib/anchor-lab/decide
 install -d -o root -g anchorlab -m 0750 /etc/anchor-lab
 # The box's key pair (package seal): the private half readable by root alone and handed to the

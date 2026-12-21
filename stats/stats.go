@@ -57,6 +57,7 @@ type Stats struct {
 	Current    *Current  `json:"current,omitempty"`
 	Benching   string    `json:"benching,omitempty"`   // the model the harness is benching now, asked for through the inbox
 	Evaluating string    `json:"evaluating,omitempty"` // the model the harness is evaluating now (package eval)
+	Deciding   string    `json:"deciding,omitempty"`   // the decision model going through the ask set now
 	// PausedUntil is when a pause asked for in the inbox ends (journal.Pause), zero when there's none
 	PausedUntil time.Time `json:"pausedUntil,omitempty"`
 	// Progress is how far the evaluation in progress has got, nil when there's none
@@ -68,7 +69,7 @@ type Stats struct {
 	// average), newest first: evaluated again only when it's forced
 	Slow []Slow `json:"slow,omitempty"`
 	// Queue is what's waiting in the inbox, in the order the harness takes it: retests, then
-	// benches, then evaluations
+	// benches, then decision runs, then evaluations
 	Queue   []Queued `json:"queue"`
 	Today   Today    `json:"today"`
 	Results int      `json:"results"` // lines in results.ndjson
@@ -120,7 +121,7 @@ type Progress struct {
 	LastEvent   time.Time `json:"lastEvent"`
 }
 
-// Finished is one evaluation or bench that ended. Kind is evaluate or bench; How is done, failed,
+// Finished is one evaluation, bench or decision run that ended. Kind is evaluate, bench or decide; How is done, failed,
 // stopped (the harness stopping), paused (it goes on after the pause), skipped (asked for from
 // the Lab tab, running or still waiting) or slow (over 10 minutes a question on average, and
 // written down as too slow to test).
@@ -134,7 +135,7 @@ type Finished struct {
 // lately is how many endings the stats carry.
 const lately = 10
 
-// Queued is one request waiting in the inbox. Kind is evaluate, bench or retest; Servers is how
+// Queued is one request waiting in the inbox. Kind is evaluate, bench, decide or retest; Servers is how
 // many a retest names, 0 for every server.
 type Queued struct {
 	Kind    string `json:"kind"`
@@ -416,7 +417,8 @@ func events(state string, t time.Time, s *Stats, finished finishedRuns) {
 			s.Started = e.T.UTC()
 			cur = nil
 			s.track(e)
-		case "eval.start", "eval.end", "eval.failed", "eval.stopped", "eval.paused", "eval.skipped", "eval.slow", "bench.start", "bench.end", "bench.failed", "bench.stopped", "bench.paused", "bench.skipped":
+		case "eval.start", "eval.end", "eval.failed", "eval.stopped", "eval.paused", "eval.skipped", "eval.slow", "bench.start", "bench.end", "bench.failed", "bench.stopped", "bench.paused", "bench.skipped",
+			"decide.start", "decide.end", "decide.failed", "decide.stopped", "decide.paused", "decide.skipped":
 			s.track(e)
 		case "run.start":
 			s.Today.Runs++
@@ -641,7 +643,7 @@ func modelList(base string) []string {
 	}
 	var out []string
 	for _, m := range list.Data {
-		if modelOK.MatchString(m.ID) && len(out) < 64 {
+		if modelOK.MatchString(m.ID) && !models.IsDecide(m.ID) && len(out) < 64 { // a decision model can't test anything
 			out = append(out, m.ID)
 		}
 	}
@@ -862,7 +864,7 @@ const lookBack = 14
 // busyLine is a line of the harness's events that says what it's busy with: the others (calls,
 // replies, programs) are most of a day's file, and are skipped before they're parsed.
 func busyLine(b []byte) bool {
-	return bytes.Contains(b, []byte(`"ev":"eval.`)) || bytes.Contains(b, []byte(`"ev":"bench.`)) || bytes.Contains(b, []byte(`"ev":"harness.start"`))
+	return bytes.Contains(b, []byte(`"ev":"eval.`)) || bytes.Contains(b, []byte(`"ev":"bench.`)) || bytes.Contains(b, []byte(`"ev":"decide.`)) || bytes.Contains(b, []byte(`"ev":"harness.start"`))
 }
 
 // busy reads one day's events for what the harness was busy with when the day ended: an
@@ -906,11 +908,14 @@ func (s *Stats) track(e event) {
 	how := map[string]string{"end": "done", "failed": "failed", "stopped": "stopped", "paused": "paused", "skipped": "skipped", "slow": "slow"}
 	kind, what, _ := strings.Cut(e.Ev, ".")
 	switch {
-	case (what == "skipped" || what == "slow") && (kind == "eval" || kind == "bench") && modelOK.MatchString(e.Model):
+	case (what == "skipped" || what == "slow") && (kind == "eval" || kind == "bench" || kind == "decide") && modelOK.MatchString(e.Model):
 		// a skip, or a model found too slow, names its model, which may be one that was only waiting
 		k, cur := "evaluate", &s.Evaluating
-		if kind == "bench" {
+		switch kind {
+		case "bench":
 			k, cur = "bench", &s.Benching
+		case "decide":
+			k, cur = "decide", &s.Deciding
 		}
 		finish(k, e.Model, what)
 		if *cur == e.Model {
@@ -919,12 +924,16 @@ func (s *Stats) track(e event) {
 	case e.Ev == "harness.start":
 		finish("evaluate", s.Evaluating, "stopped")
 		finish("bench", s.Benching, "stopped")
-		s.Benching, s.Evaluating = "", ""
+		finish("decide", s.Deciding, "stopped")
+		s.Benching, s.Evaluating, s.Deciding = "", "", ""
 	case what == "start" && modelOK.MatchString(e.Model):
-		if kind == "eval" {
+		switch kind {
+		case "eval":
 			s.Evaluating = e.Model
-		} else {
+		case "bench":
 			s.Benching = e.Model
+		case "decide":
+			s.Deciding = e.Model
 		}
 	case how[what] != "" && kind == "eval":
 		finish("evaluate", s.Evaluating, how[what])
@@ -932,6 +941,9 @@ func (s *Stats) track(e event) {
 	case how[what] != "" && kind == "bench":
 		finish("bench", s.Benching, how[what])
 		s.Benching = ""
+	case how[what] != "" && kind == "decide":
+		finish("decide", s.Deciding, how[what])
+		s.Deciding = ""
 	}
 }
 
@@ -1017,6 +1029,12 @@ func queue(state string) []Queued {
 	for _, m := range benches {
 		if modelOK.MatchString(m) {
 			q = append(q, Queued{Kind: "bench", Model: m})
+		}
+	}
+	decides, _ := journal.DecideRequests(state)
+	for _, m := range decides {
+		if modelOK.MatchString(m) {
+			q = append(q, Queued{Kind: "decide", Model: m})
 		}
 	}
 	evals, files := journal.EvalRequests(state)

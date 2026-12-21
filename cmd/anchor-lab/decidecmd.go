@@ -21,7 +21,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Anchor-Terminal/anchorlab/brain"
 	"github.com/Anchor-Terminal/anchorlab/decide"
+	"github.com/Anchor-Terminal/anchorlab/journal"
 	"github.com/Anchor-Terminal/anchorlab/judge"
 	"github.com/Anchor-Terminal/anchorlab/models"
 )
@@ -38,13 +40,14 @@ type decideHead struct {
 	At      string `json:"at"`
 }
 
-// decideCmd puts decision models through a set of questions with known answers, one model after
-// another, each in a llama.cpp server of its own on the processor. The lab's own server and its
-// model aren't touched. It runs as whoever types it and needs no root.
+// decideCmd puts decision models through a set of questions with known answers. Anchor Terminal's
+// own set is the lab's work: this asks the lab for it, and the harness runs it between tests, on
+// the GPU (decideQueued). Another set runs here only when -here says so, each model in a llama.cpp
+// server of its own on the processor, and a pause of the lab stops it too.
 //
-//	anchor-lab decide -model kev-0.8b                          the sample
-//	anchor-lab decide -set ask -model all                      Anchor Terminal's questions, every decision model that's here
-//	anchor-lab decide -set private/my-set.json -model all      a set of your own
+//	anchor-lab decide -set ask -model all                            asks the lab: Anchor Terminal's questions, every decision model that's here
+//	anchor-lab decide -here -model kev-0.8b                          the sample, on this machine's processor, now
+//	anchor-lab decide -here -set private/my-set.json -model all      a set of your own
 func decideCmd(args []string) error {
 	fs := flag.NewFlagSet("decide", flag.ExitOnError)
 	setFile := fs.String("set", "", "the questions: ask, the built-in set of questions put to Anchor Terminal; a file in the format "+decide.SetVersion+"; or empty, the sample")
@@ -56,6 +59,7 @@ func decideCmd(args []string) error {
 	port := fs.Int("port", 8082, "the port on this machine for the model's server")
 	base := fs.String("url", "", "ask a server that's running on this machine already, with the one -model in it")
 	state := fs.String("state", "/var/lib/anchor-lab", "the lab's state: a labelled set's scores are copied to <state>/decide/<set>/<model>.json, for the admin page")
+	here := fs.Bool("here", false, "run it in this terminal, on the processor, instead of asking the lab: the way to try the sample or a set of your own")
 	fs.Parse(args)
 	b := decide.Sample
 	switch *setFile {
@@ -79,7 +83,21 @@ func decideCmd(args []string) error {
 	if *base != "" && (len(names) != 1 || !judge.Local(*base)) {
 		return errors.New("-url: one model, in a server on this machine")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	if *base == "" && !*here {
+		if *setFile != "ask" {
+			return errors.New("the lab runs -set ask, on the GPU. The sample or a set of your own runs in this terminal, on the processor: add -here (it's loud, and it takes " + strconv.Itoa(*threads) + " threads)")
+		}
+		for _, name := range names {
+			if err := journal.QueueDecide(*state, name); err != nil {
+				return fmt.Errorf("asking the lab to run %s: %w (is this user in the anchorlab group? install.sh adds the user who ran it)", name, err)
+			}
+		}
+		fmt.Printf("asked the lab to run %s: one at a time, on the GPU, after the test in progress\n", strings.Join(names, ", "))
+		fmt.Println("  watch it:   anchor-lab status")
+		fmt.Println("  the scores: the admin page's Lab tab, once each is done")
+		return nil
+	}
+	root, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	sum := sha256.Sum256(b)
 	var cards []*decide.Card
@@ -87,19 +105,24 @@ func decideCmd(args []string) error {
 		path := filepath.Join(*out, set.Name, name+".ndjson")
 		head := decideHead{V: decide.ResultVersion, Set: set.Name, SetSum: hex.EncodeToString(sum[:]), Model: name, File: models.File(name),
 			Threads: *threads, Harness: version, At: time.Now().UTC().Format(time.RFC3339)}
+		on := "cpu"
 		if *base != "" {
-			head.Threads = 0 // somebody else's server: how it runs isn't known here
+			head.Threads, on = 0, "" // somebody else's server: how it runs isn't known here
 		}
-		card, err := decideOne(ctx, set, head, path, func() (string, func(), error) {
-			if *base != "" {
-				return *base, func() {}, nil
-			}
-			return startDecider(ctx, *llama, filepath.Join(*dir, models.Path(name)), path+".log", *port, *threads)
+		card, err := outsidePauses(root, *state, func(ctx context.Context) (*decide.Card, error) {
+			return decideOne(ctx, set, head, path, func() (decide.Server, func(), error) {
+				if *base != "" {
+					return decide.Server{Base: *base}, func() {}, nil
+				}
+				at, end, err := startDecider(ctx, *llama, filepath.Join(*dir, models.Path(name)), path+".log", *port, *threads)
+				return decide.Server{Base: at}, end, err
+			})
 		})
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		if card != nil {
+			card.On = on
 			cards = append(cards, card)
 			if err := decide.WriteCard(*state, *card); err != nil {
 				// the scores are in the answers' file and printed above: only the admin page goes without
@@ -111,6 +134,112 @@ func decideCmd(args []string) error {
 		printReadings(cards)
 	}
 	return nil
+}
+
+// outsidePauses runs work whenever the lab isn't paused: a pause stops it within five seconds, with
+// the model's server, and it goes on from the answers it kept once the pause ends. The pause is a
+// person wanting the box quiet, and a run in a terminal is as loud as one of the harness's.
+func outsidePauses(root context.Context, state string, work func(context.Context) (*decide.Card, error)) (*decide.Card, error) {
+	for {
+		if until, ok := journal.PausedUntil(state, time.Now()); ok {
+			fmt.Fprintf(os.Stderr, "the lab is paused until %s: this waits for it, and goes on then (Ctrl-C stops it, and what's answered is kept)\n", until.Local().Format("Mon 15:04"))
+			for ok && root.Err() == nil {
+				sleep(root, pauseEvery)
+				_, ok = journal.PausedUntil(state, time.Now())
+			}
+		}
+		if err := root.Err(); err != nil {
+			return nil, err
+		}
+		ctx, cancel := pausable(root, state)
+		card, err := work(ctx)
+		paused := err != nil && root.Err() == nil && errors.Is(context.Cause(ctx), errPaused)
+		cancel(nil)
+		if !paused {
+			return card, err
+		}
+	}
+}
+
+// decideQueued puts the decision models asked for in the inbox through the ask set, oldest first,
+// on the GPU, through the lab's own model server, which loads each one as it loads a model for a
+// bench. The harness calls it between tests, so nothing else is asking the server meanwhile. The
+// answers are kept as they come: a pause or a stop leaves the request, and it goes on from there.
+func decideQueued(ctx context.Context, j *journal.Journal, state, modelURL string) {
+	names, files := journal.DecideRequests(state)
+	for i, m := range names {
+		if ctx.Err() != nil {
+			return
+		}
+		skipQueued(j, state)
+		since := journal.RequestAt(files[i])
+		if since == 0 {
+			continue // skipped while it waited, or taken back
+		}
+		if !models.IsDecide(m) {
+			os.Remove(files[i])
+			if modelName.MatchString(m) {
+				j.Event("", "decide.refused", map[string]any{"model": m})
+			}
+			continue
+		}
+		j.Event("", "decide.start", map[string]any{"model": m})
+		wctx, cancel := skippable(ctx, state, m, since)
+		err := runDecide(wctx, state, modelURL, m)
+		skipped := wasSkipped(ctx, wctx, err)
+		cancel(nil)
+		if skipped {
+			os.Remove(files[i])
+			journal.DoneSkip(state, m)
+			j.Event("", "decide.skipped", map[string]any{"model": m})
+			continue
+		}
+		if err != nil && ctx.Err() != nil {
+			j.Event("", "decide."+stopWord(ctx), map[string]any{"model": m})
+			return
+		}
+		os.Remove(files[i])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "decide %s: %v\n", m, err)
+			j.Event("", "decide.failed", map[string]any{"model": m})
+			continue
+		}
+		j.Event("", "decide.end", map[string]any{"model": m})
+	}
+}
+
+// runDecide is one decision model over the ask set, asked of the lab's model server, and its card.
+func runDecide(ctx context.Context, state, modelURL, model string) error {
+	if err := brain.Local(modelURL); err != nil {
+		return fmt.Errorf("-model-url: %w", err)
+	}
+	set, err := decide.Read(decide.Ask)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(decide.Ask)
+	head := decideHead{V: decide.ResultVersion, Set: set.Name, SetSum: hex.EncodeToString(sum[:]), Model: model, File: models.File(model),
+		Harness: version, At: time.Now().UTC().Format(time.RFC3339)}
+	path := filepath.Join(decide.CardDir(state, set.Name), "answers", model+".ndjson")
+	// a finished run, or one of another set or build, is started again: whoever asked wants it run
+	if done, _, err := decideDone(path, head); err != nil || len(done) >= len(set.Cases) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	card, err := decideOne(ctx, set, head, path, func() (decide.Server, func(), error) {
+		sv := decide.Server{Base: strings.TrimSuffix(strings.TrimSuffix(modelURL, "/"), "/v1"), Model: model}
+		// the first question waits for the model to load, so it's asked once before any is timed
+		warm := sv
+		warm.Client = &http.Client{Timeout: 10 * time.Minute}
+		_, err := warm.Ask(ctx, set.Cases[0].State, set.Questions)
+		return sv, func() {}, err
+	})
+	if err != nil {
+		return err
+	}
+	card.On = "gpu"
+	return decide.WriteCard(state, *card)
 }
 
 // printReading is one model's reading of a labelled set: the lines it was given, and each measure
@@ -188,7 +317,7 @@ func decideModels(arg, dir string, running bool) ([]string, error) {
 // decideOne is one model over the set. What an earlier run answered is kept, and the model is only
 // loaded when there's something left to ask. A labelled set's reading comes back as a card, to be
 // put beside the other models' and kept for the admin page.
-func decideOne(ctx context.Context, set *decide.Set, head decideHead, path string, start func() (string, func(), error)) (*decide.Card, error) {
+func decideOne(ctx context.Context, set *decide.Set, head decideHead, path string, start func() (decide.Server, func(), error)) (*decide.Card, error) {
 	done, fresh, err := decideDone(path, head)
 	if err != nil {
 		return nil, err
@@ -197,7 +326,7 @@ func decideOne(ctx context.Context, set *decide.Set, head decideHead, path strin
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return nil, err
 		}
-		base, end, err := start()
+		sv, end, err := start()
 		if err != nil {
 			return nil, err
 		}
@@ -213,7 +342,7 @@ func decideOne(ctx context.Context, set *decide.Set, head decideHead, path strin
 				return nil, err
 			}
 		}
-		sv := decide.Server{Base: base, Client: &http.Client{Timeout: 10 * time.Minute}}
+		sv.Client = &http.Client{Timeout: 10 * time.Minute}
 		if err := set.Run(ctx, sv.Ask, done, func(a decide.Answer) error {
 			fmt.Fprintf(os.Stderr, "%s: %d of %d\n", head.Model, len(done)+1, len(set.Cases))
 			return enc.Encode(a)

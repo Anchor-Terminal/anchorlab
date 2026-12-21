@@ -321,6 +321,12 @@ func EvalRequests(state string) (models []string, files []string) {
 	return modelRequests(state, "eval-")
 }
 
+// DecideRequests are the decision models waiting to be put through the ask set, from
+// <state>/inbox/decide-*.request, oldest first, the same way.
+func DecideRequests(state string) (models []string, files []string) {
+	return modelRequests(state, "decide-")
+}
+
 func modelRequests(state, prefix string) (models []string, files []string) {
 	paths, _ := filepath.Glob(filepath.Join(state, "inbox", prefix+"*.request"))
 	type req struct {
@@ -547,6 +553,10 @@ func QueueRetest(state, model string, slugs []string) error {
 
 // QueueBench asks the harness to bench a model: a bench request in the inbox.
 func QueueBench(state, model string) error { return queueModel(state, "bench-", model) }
+
+// QueueDecide asks the harness to put a decision model through the ask set: a decide request in the
+// inbox.
+func QueueDecide(state, model string) error { return queueModel(state, "decide-", model) }
 
 // QueueEval asks the harness to evaluate a model: an eval request in the inbox.
 func QueueEval(state, model string) error { return queueModel(state, "eval-", model) }

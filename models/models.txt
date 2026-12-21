@@ -80,8 +80,8 @@ shieldstral-1.0-3b              mistral/shieldstral-1.0-3b             noctrex/S
 shieldstral-1.0-3b              mistral/shieldstral-1.0-3b             noctrex/Shieldstral-1.0-3B-GGUF                                mmproj-F16.gguf                                                   840297024    765ad52bfeec11a8f58d81ef2738a8a72184770666d990505d69276e788858e1
 
 # The decision models: each picks from options it's given and writes nothing (MODELS.md, "The
-# decision models"). `anchor-lab decide` loads one at a time in a server of its own, on the
-# processor. Their folder, decide/, is what marks them. As the Hub gave them on 20 December 2026.
+# decision models"). The router loads one for the harness, which puts it through the ask set
+# (anchor-lab decide). Their folder, decide/, is what marks them. As the Hub gave them on 20 December 2026.
 kev-0.8b                        decide/kev-0.8b                        ggml-org/Kev-0.8B-GGUF                                         Kev-0.8B-Q8_0.gguf                                                         812406304    27278f34eb3273bceea4c053dc50dd61a5161da21a718c4aacdf8fd5830771d0
 d3-lite                         decide/d3-lite                         ggml-org/vllm-d3-lite-GGUF                                     vllm-d3-lite-Q8_0.gguf                                                     1082017408   14e1d3ad398bdc245b5afe42e4e2a90e12b17fac699d3ab28c3b7632aaacc827
 d3-nano                         decide/d3-nano                         ggml-org/vllm-d3-nano-GGUF                                     vllm-d3-nano-Q8_0.gguf                                                     2552358496   a4d7563d9622a4c34cc7276a3381c3e27a25bbf8d4c0f5ee2f1404fc89ce2ab9

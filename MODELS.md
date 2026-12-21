@@ -425,8 +425,8 @@ can't start.
 
 A decision model picks from options it's given, or says yes or no, and gives the weight it put on
 each. It writes nothing, so there's nothing it can be talked into saying. llama.cpp's server answers
-for one at `POST /v1/systemone`. `anchor-lab decide` puts these through questions with known answers
-(README.md, "The decision models"):
+for one at `POST /v1/systemone`. The lab puts these through questions with known answers (README.md,
+"The decision models"):
 
 | Name | Model | Build | Size |
 |---|---|---|---|
@@ -441,17 +441,23 @@ for one at `POST /v1/systemone`. `anchor-lab decide` puts these through question
 
 ```
 models/fetch.sh decide
-anchor-lab decide -model all
+anchor-lab decide -set ask -model all
 ```
 
-Each runs in a `llama-server` of its own on `127.0.0.1:8082`, on the processor, for as long as the
-questions take, and then it's stopped. The router doesn't serve them and they have no preset. In
-`models.txt` their folder, `decide/`, is what marks them, and `fetch.sh all` leaves them out.
+The second line asks the lab, and the harness runs them one at a time between tests. The router loads
+each on the GPU from its section in `presets.ini`, as it loads a model for a bench, and the lab's own
+model comes back with the next test. In `models.txt` their folder, `decide/`, is what marks them.
+`fetch.sh all` leaves them out, and nothing that needs a model that writes takes one: they aren't in
+the lab's list of models, and a bench, an evaluation or a retest with one is turned down. A
+`presets.ini` of your own in `private/` replaces the whole file, so it needs their sections too.
+
+Only `anchor-lab decide -here`, for the sample or a set of your own, loads one in a `llama-server` of
+its own, on `127.0.0.1:8082` and on the processor.
 
 How they read Anchor Terminal's questions (`anchor-lab decide -set ask`), on the 109 test cases.
 These ran on the graphics part of a Mac with an M5 Pro on 20 December 2026, before the set moved
-here, so the times aren't the box's: on its processor they'll be slower, and they're what decides
-between the models that read well. Clef Flash hasn't been run.
+here, so the times aren't the box's. The Lab tab has the box's own, each marked GPU or processor: a
+time from one says nothing about the other. Clef Flash hadn't been run when this was written.
 
 | | Category, one step | Use case, one step | Off topic turned away | Real questions let through | Needs found | A question, middle |
 | --- | --- | --- | --- | --- | --- | --- |

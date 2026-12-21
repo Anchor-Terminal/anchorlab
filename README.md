@@ -429,6 +429,30 @@ your own the same way: a file that starts `//go:build privatebench`, in `package
 `Version`, `Cases` and `Right`, and build with `./build.sh <your file>`. A `_test.go.txt` file beside
 it with the same name runs with the build.
 
+## The decision models
+
+A decision model picks from options and writes nothing (MODELS.md, "The decision models").
+`anchor-lab decide` puts one or more through a set of questions with known answers, and keeps the
+weight each put on every option:
+
+```
+models/fetch.sh kev-0.8b
+anchor-lab decide -model kev-0.8b                              # the public sample
+anchor-lab decide -set private/my-set.json -model all          # a set of your own, every model that's here
+```
+
+It runs as you, on the processor, beside the lab and not through it: the lab's model stays loaded
+and nothing goes in the inbox. It takes eight processor threads (`-t`) while it runs, which a test
+in progress may feel, so pause the lab first (`anchor-lab pause`) when its timings matter. The
+answers go in `private/decide/<set>/<model>.ndjson`, which git ignores. A run that stops goes on from
+where it was with the same command, and a finished one only prints its score.
+
+A set is one JSON file in the format `anchor-lab-decide-set/1`. `decide/sample.json` is a small one to
+copy: `questions` asked of every case, `then` for what to ask next when an option came first, and
+`cases`, each with the answers that will do (`want`). Keep your own in `private/`. It's read when
+the command runs and never built in, because a public set of known answers is one a model can be
+tuned to.
+
 ## A plain HTTP API
 
 Over half of what Anchor Terminal lists is an API with no MCP server in front of it, and what an

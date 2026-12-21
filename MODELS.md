@@ -116,6 +116,7 @@ models/fetch.sh gpt-oss-120b    # one model
 models/fetch.sh all             # all 30, about 1.02 TB
 models/fetch.sh remove qwen3.5-4b       # delete a model's files (not the one the lab uses)
 models/fetch.sh swap gpt-oss-120b qwen3.8-flash-next   # download, switch the lab, delete the old
+models/fetch.sh decide          # the decision models, about 32 GB (section 9)
 models/fetch.sh prune           # delete files no line of models.txt names
 ```
 
@@ -272,7 +273,7 @@ Notes:
 ## 6. Picking one
 
 ```
-for m in $(awk '!/^#/ && NF && $1 !~ /:/ {print $1}' models/models.txt | uniq); do
+for m in $(awk '!/^#/ && NF && $1 !~ /:/ && $2 !~ /^decide\// {print $1}' models/models.txt | uniq); do
     anchor-lab eval -model "$m"
     anchor-lab bench -model "$m"
 done
@@ -420,6 +421,33 @@ journalctl -u llama-judge -f
 first (`sudo systemctl disable --now llama-judge`), or the site's uploads wait for a judge that
 can't start.
 
+## 9. The decision models
+
+A decision model picks from options it's given, or says yes or no, and gives the weight it put on
+each. It writes nothing, so there's nothing it can be talked into saying. llama.cpp's server answers
+for one at `POST /v1/systemone`. `anchor-lab decide` puts these through questions with known answers
+(README.md, "The decision models"):
+
+| Name | Model | Build | Size |
+|---|---|---|---|
+| `kev-0.8b` | Kev 0.8B | Q8_0 | 0.8 GB |
+| `d3-lite` | vLLM d3 lite | Q8_0 | 1.1 GB |
+| `d3-nano` | vLLM d3 nano | Q8_0 | 2.6 GB |
+| `kev-4b` | Kev 4B | Q8_0 | 4.5 GB |
+| `h2o-lightning-4b` | H2O Lightning 4B | Q8_0 | 4.5 GB |
+| `nemotron-3.5-decision-8b` | Nemotron 3.5 Decision 8B | Q4_K_M | 5.8 GB |
+| `d3-flash` | vLLM d3 flash | Q4_K_M | 6.6 GB |
+| `clef-flash` | Clef Flash | Q4_K_M | 6.7 GB |
+
+```
+models/fetch.sh decide
+anchor-lab decide -model all
+```
+
+Each runs in a `llama-server` of its own on `127.0.0.1:8082`, on the processor, for as long as the
+questions take, and then it's stopped. The router doesn't serve them and they have no preset. In
+`models.txt` their folder, `decide/`, is what marks them, and `fetch.sh all` leaves them out.
+
 ## When it doesn't work
 
 - **`vulkaninfo` shows llvmpipe and no Radeon.** The firmware or Mesa is missing or old: section 1.
@@ -439,6 +467,8 @@ can't start.
   does not match number of media files (1)" is llama.cpp from 4 to 6 December 2026, which loses
   the picture in Shieldstral's template (DESIGN.md, "The judge is asked about a picture when it's
   set up"): `./deploy.sh -llama`.
+- **`anchor-lab decide` says the server has no `/v1/systemone`.** The box's llama.cpp is from before
+  decision models: `./deploy.sh -llama`.
 - **The harness says the model isn't answering.** `ANCHOR_LAB_MODEL_URL` must be
   `http://127.0.0.1:8080/v1`. llama-server's own default port is 9931, so the unit sets 8080.
 - **The model's name isn't known.** The name in `ANCHOR_LAB_MODEL` must be a section of

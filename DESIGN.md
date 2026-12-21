@@ -1296,6 +1296,24 @@ small, they use the standard library only, and they treat everything above as da
   tool already counted as answering is the only one called again. Rejected: pooling calls across
   runs on the site, which would put a month-old latency beside today's.
 
+- **Decision models are tried beside the lab, on the processor (20 December 2026).** A model that
+  picks from options and writes nothing can do small jobs a chat model is slow at and can be talked
+  out of. Which one is good enough is a question for known answers, like the bench.
+  `anchor-lab decide` loads each in a `llama-server` of its own on the processor, asks, and stops it.
+  - *Not through the router.* It keeps one model loaded, so every one of these would throw out the
+    model a test is using. On the processor is also where one would run for good, next to the judge,
+    so the times it measures are the ones that count.
+  - *The set is a file, not built in.* The bench's private set is Go, because a case there is a server
+    that behaves badly. A case here is a sentence and the right option, so it's data, and trying a
+    new set needs no build. It's private for the bench's reason, and goes in `private/`.
+  - *The questions are sent as they're written,* byte order and all: these models can answer
+    differently when the options come in another order, and an order the program picked would change
+    the score.
+  - *All the weights are kept,* not only the option that came first, so a line such as "refuse over
+    0.8" can be set afterwards without asking again. They stay on the box, in `private/`.
+  - *Rejected:* a request in the inbox, as the bench has. That's there because a bench needs the lab's
+    own model server to itself, and this doesn't touch it.
+
 ## How it gets to the site
 
 Three steps. The first is built. The other two are designed here and built after a first
@@ -1557,6 +1575,10 @@ real run, because the page should be shaped by what the results look like.
   its shape, one long in shape offered empty). Not run on the box or with a real model.
 
 ## Open
+
+- **The decision models on the box.** `anchor-lab decide` is tested against a stand-in for llama.cpp's
+  server. It hasn't loaded a real model on the box, so how long one takes on its processor isn't
+  known, nor whether the box's llama.cpp has `/v1/systemone`.
 
 - **What grading the saved runs again under version 3 changes.** `eval.Rescore3` is tested on
   made-up journals. On the box, `anchor-lab eval -rescore` says what each model loses before the

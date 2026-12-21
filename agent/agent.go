@@ -173,12 +173,12 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 	return append(out, ex)
 }
 
-// timedCalls is how many timed calls a run needs for its latency to count on the site (a run with
-// fewer leaves Performance pending there), and timeMore makes up the difference.
+// timedCalls is how many calls that worked a run aims for, so its latency counts on the site (which
+// asks for three, and leaves Performance pending under that), and timeMore makes up the difference.
 const timedCalls = 5
 
 // timeMore calls tools that answered without an error again, with the arguments that worked, until
-// the run has timedCalls timed calls, so a small server that works first time is timed too. Only
+// the run has timedCalls that worked, so a small server that works first time is timed too. Only
 // tools that change nothing: never a change tool, not even in its dry run. It says how many calls
 // it made, and stops at the first that doesn't answer.
 func timeMore(ctx context.Context, sess *gateway.Session, tools []gateway.Tool) int {
@@ -196,8 +196,8 @@ func timeMore(ctx context.Context, sess *gateway.Session, tools []gateway.Tool) 
 	var worked []again
 	seen := map[string]bool{}
 	for _, c := range sess.Calls() {
-		if answered(c.Status) {
-			timed++ // every call the server was sent is timed, as the site counts them
+		if c.Status == "ok" {
+			timed++ // an error's time isn't a tool's speed, so only these count, as the site counts them
 		}
 		if c.Status == "ok" && reads[c.Tool] && !seen[c.Tool] {
 			seen[c.Tool] = true
@@ -227,7 +227,7 @@ func tally(r *journal.Result, tools []gateway.Tool, calls []gateway.Call) {
 		ms                                 []int
 	}
 	by := map[string]*acc{}
-	var all []int
+	var all, worked []int // every call the server was sent, and the ones that answered without an error
 	auths := 0
 	for _, c := range calls {
 		if c.Tool == "" {
@@ -262,9 +262,14 @@ func tally(r *journal.Result, tools []gateway.Tool, calls []gateway.Call) {
 		if c.Ms > 0 {
 			a.ms = append(a.ms, c.Ms)
 			all = append(all, c.Ms)
+			if c.Status == "ok" {
+				worked = append(worked, c.Ms)
+			}
 		}
 	}
 	r.P50Ms, r.P95Ms = gateway.Percentile(all, 50), gateway.Percentile(all, 95)
+	// an error can be quicker than an answer, so the site scores speed on these
+	r.OKP50Ms, r.OKP95Ms = gateway.Percentile(worked, 50), gateway.Percentile(worked, 95)
 	callable := 0
 	for _, t := range tools {
 		ok, _ := gateway.Callable(t)

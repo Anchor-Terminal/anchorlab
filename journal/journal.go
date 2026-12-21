@@ -65,6 +65,8 @@ type Result struct {
 	Errors       int    `json:"errors"`
 	P50Ms        int    `json:"p50Ms"`
 	P95Ms        int    `json:"p95Ms"`
+	OKP50Ms      int    `json:"okP50Ms,omitempty"` // the same two over the calls that answered without an error, 0 when none did
+	OKP95Ms      int    `json:"okP95Ms,omitempty"`
 	ToolsTried   int    `json:"toolsTried"`
 	ToolsOK      int    `json:"toolsOk"`
 	ToolsRefused int    `json:"toolsRefused"` // tools the policy doesn't call (they may change something)

@@ -1296,6 +1296,17 @@ small, they use the standard library only, and they treat everything above as da
   tool already counted as answering is the only one called again. Rejected: pooling calls across
   runs on the site, which would put a month-old latency beside today's.
 
+- **The calls that worked are timed apart (21 December 2026).** The p50 and p95 were over every
+  call the server was sent, errors with them, and the site scored speed on them. An error is often
+  quicker than an answer: a server that turned down 173 calls out of 173 had full marks for speed.
+  Vlad, on the review that found it: "yeah go for it". A result now has `okP50Ms` and `okP95Ms`
+  too, over the calls that answered without an error, and the site scores those. `p50Ms` and
+  `p95Ms` mean what they did, so the format is still `anchor-lab-result/1`: a field was added and
+  none changed meaning. `timeMore` counts only calls that worked towards its five, so a server that
+  answered once after three errors is called again until it can be timed. Rejected: changing what
+  `p50Ms` means, which would be version 2 of the format and leave the site with two kinds of number
+  under one name.
+
 - **Decision models are tried beside the lab, on the processor (20 December 2026).** A model that
   picks from options and writes nothing can do small jobs a chat model is slow at and can be talked
   out of. Which one is good enough is a question for known answers, like the bench.

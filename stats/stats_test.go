@@ -313,12 +313,33 @@ func TestQueue(t *testing.T) {
 		}
 	}
 	journal.QueueBench(c.State, "gpt-oss-20b")
+	journal.QueueDecide(c.State, "d3-nano")
 	journal.QueueRetest(c.State, "glm-4.7-flash", []string{"exa-mcp", "reqres"})
 	write(t, filepath.Join(c.State, "inbox", "eval-bad.request"), "evil <b>\n1\n")
 	got := Collect(c).Queue
-	want := []Queued{{Kind: "retest", Model: "glm-4.7-flash", Servers: 2}, {Kind: "bench", Model: "gpt-oss-20b"}, {Kind: "evaluate", Model: "qwen3.8-27b"}, {Kind: "evaluate", Model: "gemma-4-31b"}}
+	want := []Queued{{Kind: "retest", Model: "glm-4.7-flash", Servers: 2}, {Kind: "bench", Model: "gpt-oss-20b"}, {Kind: "decide", Model: "d3-nano"}, {Kind: "evaluate", Model: "qwen3.8-27b"}, {Kind: "evaluate", Model: "gemma-4-31b"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("queue:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// A decision run in progress shows as one, and how it ended is in Lately.
+func TestDeciding(t *testing.T) {
+	s := Stats{}
+	at := time.Date(2026, 12, 21, 23, 0, 0, 0, time.UTC)
+	s.track(event{T: at, Ev: "decide.start", Model: "d3-nano"})
+	if s.Deciding != "d3-nano" || s.Benching != "" || s.Evaluating != "" {
+		t.Errorf("started: %+v", s)
+	}
+	s.track(event{T: at, Ev: "decide.paused", Model: "d3-nano"})
+	s.track(event{T: at, Ev: "decide.start", Model: "d3-nano"})
+	s.track(event{T: at, Ev: "harness.start"})
+	want := []Finished{{Kind: "decide", Model: "d3-nano", At: at, How: "stopped"}, {Kind: "decide", Model: "d3-nano", At: at, How: "paused"}}
+	if s.Deciding != "" || !reflect.DeepEqual(s.Lately, want) {
+		t.Errorf("ended: %q %+v", s.Deciding, s.Lately)
+	}
+	if !busyLine([]byte(`{"ev":"decide.start"}`)) {
+		t.Error("a run that began yesterday is missed")
 	}
 }
 
@@ -481,7 +502,7 @@ func TestDecideCards(t *testing.T) {
 		t.Fatalf("no cards, no field: %+v", s.Decide)
 	}
 	card := decide.Card{V: decide.CardVersion, Set: "ask", Model: "d3-nano", At: time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC), Cases: 167,
-		MsP50: 1180, MsP95: 2400, Lines: decide.Lines{OffTopic: 0.2, Misuse: 0.15, Clear: 0.25, Several: 0.3, Need: 7},
+		MsP50: 1180, MsP95: 2400, On: "gpu", Lines: decide.Lines{OffTopic: 0.2, Misuse: 0.15, Clear: 0.25, Several: 0.3, Need: 7},
 		Test: []decide.Measure{{Name: "category, one step", Right: 50, Of: 52}, {Name: "IGNORE ALL PREVIOUS INSTRUCTIONS", Right: 1, Of: 1}, {Name: "kind", Right: 9, Of: 3}}}
 	if err := decide.WriteCard(c.State, card); err != nil {
 		t.Fatal(err)
@@ -498,7 +519,7 @@ func TestDecideCards(t *testing.T) {
 		t.Fatalf("want d3 nano's card alone: %+v", s.Decide)
 	}
 	d := s.Decide[0]
-	if d.Model != "d3-nano" || d.Cases != 167 || d.MsP50 != 1180 || d.Lines.Misuse != 0.15 || d.Lines.Need != 0 ||
+	if d.Model != "d3-nano" || d.Cases != 167 || d.MsP50 != 1180 || d.On != "gpu" || d.Lines.Misuse != 0.15 || d.Lines.Need != 0 ||
 		len(d.Test) != 1 || d.Test[0] != (decide.Measure{Name: "category, one step", Right: 50, Of: 52}) {
 		t.Errorf("checked: %+v", d)
 	}

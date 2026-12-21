@@ -46,6 +46,9 @@ func decideCards(state string) []decide.Card {
 		kept := decide.Card{V: c.V, Set: c.Set, Model: model, At: c.At.UTC(), Cases: max(0, min(c.Cases, 1e5)), MsP50: ms(c.MsP50), MsP95: ms(c.MsP95),
 			Lines: decide.Lines{OffTopic: line(c.Lines.OffTopic), Misuse: line(c.Lines.Misuse), Clear: line(c.Lines.Clear), Several: line(c.Lines.Several), Need: line(c.Lines.Need)},
 			Test:  []decide.Measure{}}
+		if c.On == "gpu" || c.On == "cpu" {
+			kept.On = c.On
+		}
 		for _, m := range c.Test {
 			if names[m.Name] && m.Of >= 0 && m.Of <= 1e5 && m.Right >= 0 && m.Right <= m.Of {
 				kept.Test = append(kept.Test, m)

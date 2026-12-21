@@ -253,9 +253,11 @@ func (s *Set) Score(answers map[string]Answer) []Score {
 	return out
 }
 
-// Server is a llama.cpp server with a decision model in it, on this machine.
+// Server is a llama.cpp server on this machine: one with a decision model in it, or, with Model
+// set, the lab's router, which loads the model a request names.
 type Server struct {
 	Base   string
+	Model  string
 	Client *http.Client
 }
 
@@ -264,7 +266,11 @@ var ErrOld = errors.New("the model's server has no /v1/systemone: its llama.cpp 
 
 // Ask is an Asker.
 func (sv Server) Ask(ctx context.Context, state string, questions json.RawMessage) (map[string]Weights, error) {
-	body, err := json.Marshal(map[string]any{"state": state, "questions": questions})
+	ask := map[string]any{"state": state, "questions": questions}
+	if sv.Model != "" {
+		ask["model"] = sv.Model
+	}
+	body, err := json.Marshal(ask)
 	if err != nil {
 		return nil, err
 	}

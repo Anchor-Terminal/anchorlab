@@ -1310,10 +1310,11 @@ small, they use the standard library only, and they treat everything above as da
 - **Decision models are tried beside the lab, on the processor (20 December 2026).** A model that
   picks from options and writes nothing can do small jobs a chat model is slow at and can be talked
   out of. Which one is good enough is a question for known answers, like the bench.
-  `anchor-lab decide` loads each in a `llama-server` of its own on the processor, asks, and stops it.
-  - *Not through the router.* It keeps one model loaded, so every one of these would throw out the
-    model a test is using. On the processor is also where one would run for good, next to the judge,
-    so the times it measures are the ones that count.
+  `anchor-lab decide` loaded each in a `llama-server` of its own on the processor, asked, and stopped
+  it. Since 21 December the harness runs Anchor Terminal's set (below), and only `-here` does that.
+  - *Not through the router, at first.* It keeps one model loaded, so every one of these would throw
+    out the model a test is using. That's true of a command run beside the lab, and not of the
+    harness, which asks between tests.
   - *A set is data, not Go.* The bench's private set is Go, because a case there is a server that
     behaves badly. A case here is a sentence and the right option, so it's data, and trying a new
     set needs no build: `-set` takes a file.
@@ -1346,8 +1347,31 @@ small, they use the standard library only, and they treat everything above as da
     the score.
   - *All the weights are kept,* not only the option that came first, so a line such as "refuse over
     0.8" can be set afterwards without asking again. They stay on the box, in `private/`.
-  - *Rejected:* a request in the inbox, as the bench has. That's there because a bench needs the lab's
-    own model server to itself, and this doesn't touch it.
+  - *Rejected at first, and wrong:* a request in the inbox, as the bench has (next).
+
+- **The decision models run through the harness, on the GPU (21 December 2026).** The lab was paused
+  and the box was still loud: `anchor-lab decide -set ask -model all`, run in a terminal as README.md
+  said to, kept eight processor threads at 100% with the GPU idle. Vlad:
+  "the decison models should be running though the harness", and "why are they running on cpu? and
+  not gpu". A pause is one button for "make the box quiet", so nothing the lab does may be
+  outside it.
+  - *A request in the inbox* (`journal.QueueDecide`), from `anchor-lab decide -set ask` or the site's
+    `decide` command (one model, or `all`). The harness runs it between tests, after the benches
+    (`decideQueued`). A pause stops it within five seconds and it goes on from the answers it kept; a
+    skip drops it; `status`, the queue and "Lately" show it as `decide`.
+  - *On the GPU, through the router,* which passes `/v1/systemone` to the model a request names. Each
+    decision model has a preset. It costs loading the lab's own model again afterwards, as a bench
+    does. The first question is asked once before any is timed, so no time has the loading in it.
+  - *A card says what it ran on* (`on`: gpu or cpu). The times measured on the processor were meant to
+    be the ones that count, since one was going to run there for good, next to the judge. Where it
+    runs is open again: these are small, and one could stay on the GPU. The two kinds of time are
+    never to be read as one.
+  - *A decision model can't be given to anything else.* With a preset the router lists it, so the
+    lab's list of models leaves it out, and the commands for a bench, an evaluation, a retest and
+    the lab's own model turn it down.
+  - *`-here` stays, for the sample and a set of someone's own.* The harness can't read a file in
+    anyone's home. It has to be asked for by name, says what it costs, and waits for a pause like the
+    rest (`outsidePauses`).
 
 ## How it gets to the site
 
@@ -1616,8 +1640,8 @@ real run, because the page should be shaped by what the results look like.
   replace some once people ask any. Its categories are the site's from that day too.
 
 - **The decision models on the box.** `anchor-lab decide` is tested against a stand-in for llama.cpp's
-  server. It hasn't loaded a real model on the box, so how long one takes on its processor isn't
-  known, nor whether the box's llama.cpp has `/v1/systemone`.
+  server. It has run on the box's processor, and slowly. It hasn't run through the harness on the box's
+  GPU, so how long one takes there isn't known, nor whether a batch of 16,384 fits beside its context.
 
 - **What grading the saved runs again under version 3 changes.** `eval.Rescore3` is tested on
   made-up journals. On the box, `anchor-lab eval -rescore` says what each model loses before the

@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/Anchor-Terminal/anchorlab/journal"
+	"github.com/Anchor-Terminal/anchorlab/models"
 	"github.com/Anchor-Terminal/anchorlab/seal"
 )
 
@@ -42,7 +43,7 @@ const commandSkew = time.Minute
 // Command is one thing the site asks of the lab.
 type Command struct {
 	V string `json:"v"`
-	// Do is key.put | key.delete | retest | bench | eval | skip | model | pause | resume
+	// Do is key.put | key.delete | retest | bench | decide | eval | skip | model | pause | resume
 	Do     string       `json:"do"`
 	Slug   string       `json:"slug,omitempty"`
 	Sealed *seal.Sealed `json:"sealed,omitempty"`
@@ -170,6 +171,9 @@ func (sv *Server) command(w http.ResponseWriter, r *http.Request) {
 // do carries a checked command out, as a file in the inbox.
 func (sv *Server) do(c Command) (string, error) {
 	st := sv.Config.State
+	if (c.Do == "retest" || c.Do == "bench" || c.Do == "eval" || c.Do == "model") && models.IsDecide(c.Model) {
+		return "", errors.New("a decision model writes nothing, so the lab can't test with it")
+	}
 	switch c.Do {
 	case "key.put":
 		x := c.Sealed
@@ -238,6 +242,22 @@ func (sv *Server) do(c Command) (string, error) {
 			return "", errors.New("couldn't queue it")
 		}
 		return "queued a bench of " + c.Model, nil
+	case "decide":
+		ms := []string{c.Model}
+		if c.Model == "all" {
+			ms = models.Decide()
+		} else if !models.IsDecide(c.Model) {
+			return "", errors.New("a decision model, or all")
+		}
+		for _, m := range ms {
+			if err := journal.QueueDecide(st, m); err != nil {
+				return "", errors.New("couldn't queue it")
+			}
+		}
+		if c.Model == "all" {
+			return "queued the " + strconv.Itoa(len(ms)) + " decision models", nil
+		}
+		return "queued the ask set for " + c.Model, nil
 	case "eval":
 		if !commandModel.MatchString(c.Model) || strings.Contains(c.Model, "..") {
 			return "", errors.New("a model to evaluate")

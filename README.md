@@ -432,21 +432,33 @@ it with the same name runs with the build.
 ## The decision models
 
 A decision model picks from options and writes nothing (MODELS.md, "The decision models").
-`anchor-lab decide` puts one or more through a set of questions with known answers, and keeps the
-weight each put on every option:
+The lab puts them through a set of questions with known answers, and keeps the weight each put on
+every option:
 
 ```
-models/fetch.sh kev-0.8b
-anchor-lab decide -model kev-0.8b                              # the sample
+models/fetch.sh decide
 anchor-lab decide -set ask -model all                          # Anchor Terminal's questions, every model that's here
-anchor-lab decide -set private/my-set.json -model all          # a set of your own
 ```
 
-It runs as you, on the processor, beside the lab and not through it: the lab's model stays loaded
-and nothing goes in the inbox. It takes eight processor threads (`-t`) while it runs, which a test
-in progress may feel, so pause the lab first (`anchor-lab pause`) when its timings matter. The
-answers go in `private/decide/<set>/<model>.ndjson`, which git ignores. A run that stops goes on from
-where it was with the same command, and a finished one only prints its score.
+That asks the lab, like a bench: a request a model goes in the inbox, and the harness runs them one at
+a time, on the GPU, between tests. Nothing runs in your terminal, so you can close it. The Lab tab on
+the site's admin page has the same as a button. `anchor-lab status` says which is running and what
+waits. A pause (`anchor-lab pause`, or the Lab tab's) stops one within five seconds, and it goes on
+from the answers it kept; `anchor-lab skip -model <name>` drops it. Asking again for one that's done
+runs it again.
+
+The sample, or a set of your own, isn't the lab's work, and runs in your terminal when you say `-here`:
+
+```
+anchor-lab decide -here -model kev-0.8b                        # the sample
+anchor-lab decide -here -set private/my-set.json -model all    # a set of your own
+```
+
+**With `-here` it's loud.** It loads each model on the processor and keeps eight threads (`-t`) busy
+until it's done, which can be hours for the bigger ones. It waits for a pause of the lab like
+everything else, so whoever wants the box quiet has one button to press. The answers go in
+`private/decide/<set>/<model>.ndjson`, which git ignores. A run that stops goes on from where it was
+with the same command, and a finished one only prints its score.
 
 A set is one JSON file in the format `anchor-lab-decide-set/1`. `decide/sample.json` is a small one to
 copy: `questions` asked of every case, `then` for what to ask next when an option came first, and
@@ -466,8 +478,8 @@ Each case has a `label`:
 
 Every third case is `dev` and the rest are `test`. The lines an answer has to reach (how sure a
 model must be before a question is turned away, say) are set on the dev cases, and only the test
-cases are reported. The command prints a reading for each model, and the models side by side when
-there's more than one. Part of d3 nano's, from a Mac:
+cases are reported. A run in a terminal prints a reading for each model, and the models side by side
+when there's more than one; the harness's goes to its log. Part of d3 nano's, from a Mac:
 
 ```
   lines, set on the dev cases: off topic 0.20, misuse 0.15, clear 0.25, several 0.30, a need 0.85
@@ -480,8 +492,8 @@ there's more than one. Part of d3 nano's, from a Mac:
 
 MODELS.md, "The decision models", has every model's.
 
-The site's admin page shows them too, on its Lab tab. After each model, the command keeps a copy of
-its scores on the test cases in `/var/lib/anchor-lab/decide/ask/<model>.json` (`-state` moves it),
+The site's admin page shows them, on its Lab tab. After each model, the run keeps a card of its
+scores, with whether it ran on the GPU or the processor, on the test cases in `/var/lib/anchor-lab/decide/ask/<model>.json` (`-state` moves it),
 a folder the `anchorlab` group can write to, and the stats service sends the copies with the rest
 of the lab's numbers. Only numbers and the measures' names go: no question and no answer. A set of
 your own isn't sent.

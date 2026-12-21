@@ -313,6 +313,7 @@ func run(args []string) error {
 			// one is due, then the model as it stands now
 			if !*once && *only == "" {
 				benchQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature)
+				decideQueued(ctx, j, *state, *modelURL)
 				evalNow(gate.limit())
 				gate.tested(retestQueued(f.Targets))
 			}
@@ -348,6 +349,7 @@ func run(args []string) error {
 			// no server due: the next evaluation waiting goes whatever the gate says, one at a time
 			// so a server that falls due meanwhile is tested before the one after
 			benchQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature)
+			decideQueued(ctx, j, *state, *modelURL)
 			limit := 1
 			if *evalsEvery <= 0 {
 				limit = 0

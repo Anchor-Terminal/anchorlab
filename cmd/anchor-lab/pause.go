@@ -14,6 +14,9 @@ import (
 // errPaused is why the work stops when a pause is asked for.
 var errPaused = errors.New("paused")
 
+// pauseEvery is how often work in progress looks for a pause.
+var pauseEvery = 5 * time.Second
+
 // pausable is a context for the work that a pause in the inbox cancels, at once if one is there
 // already, otherwise within five seconds of it being asked for. One there already cancels it
 // before this returns, so a harness started under a pause (deploy.sh pauses the lab while it
@@ -25,7 +28,7 @@ func pausable(root context.Context, state string) (context.Context, context.Canc
 		return ctx, cancel
 	}
 	go func() {
-		t := time.NewTicker(5 * time.Second)
+		t := time.NewTicker(pauseEvery)
 		defer t.Stop()
 		for {
 			if _, ok := journal.PausedUntil(state, time.Now()); ok {

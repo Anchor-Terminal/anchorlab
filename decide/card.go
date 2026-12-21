@@ -21,6 +21,10 @@ type Card struct {
 	Set   string    `json:"set"`
 	Model string    `json:"model"`
 	At    time.Time `json:"at"`
+	// On is what the model ran on, gpu or cpu, since a time means nothing without it. Empty is a
+	// card from before 21 December 2026, all of which ran on the processor, or a server given with
+	// -url.
+	On    string    `json:"on,omitempty"`
 	Cases int       `json:"cases"`
 	MsP50 int64     `json:"msP50"` // a case's time, the middle one
 	MsP95 int64     `json:"msP95"` // and where the slowest twentieth starts

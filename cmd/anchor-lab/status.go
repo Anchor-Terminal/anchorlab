@@ -168,6 +168,8 @@ func printStatus(w io.Writer, s stats.Stats, n int, now time.Time) {
 		fmt.Fprintf(w, "now      evaluating %s (anchor-lab eval -compare once it's done; each question as it goes: tail -f the eval/events folder)\n", s.Evaluating)
 	} else if s.Benching != "" {
 		fmt.Fprintf(w, "now      benching %s (anchor-lab bench -compare once it's done)\n", s.Benching)
+	} else if s.Deciding != "" {
+		fmt.Fprintf(w, "now      putting %s through the ask set (the admin page's Lab tab shows its scores once it's done)\n", s.Deciding)
 	} else {
 		fmt.Fprintf(w, "now      idle\n")
 	}
@@ -188,6 +190,8 @@ func printStatus(w io.Writer, s stats.Stats, n int, now time.Time) {
 				}
 			case "bench":
 				q = append(q, "bench "+r.Model)
+			case "decide":
+				q = append(q, "decide "+r.Model)
 			default:
 				if r.Mode == "code" {
 					q = append(q, "evaluate "+r.Model+" (code only)")
@@ -206,8 +210,8 @@ func printStatus(w io.Writer, s stats.Stats, n int, now time.Time) {
 				break
 			}
 			what := map[string]string{"done": "finished", "failed": "failed", "stopped": "stopped by a restart", "paused": "paused", "skipped": "skipped", "slow": "too slow to test"}[f.How]
-			if f.Kind == "bench" {
-				what = "bench " + what
+			if f.Kind == "bench" || f.Kind == "decide" {
+				what = f.Kind + " " + what
 			}
 			l = append(l, fmt.Sprintf("%s %s %s", f.Model, what, ago(now, f.At)))
 		}

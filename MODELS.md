@@ -448,6 +448,33 @@ Each runs in a `llama-server` of its own on `127.0.0.1:8082`, on the processor, 
 questions take, and then it's stopped. The router doesn't serve them and they have no preset. In
 `models.txt` their folder, `decide/`, is what marks them, and `fetch.sh all` leaves them out.
 
+How they read Anchor Terminal's questions (`anchor-lab decide -set ask`), on the 109 test cases.
+These ran on the graphics part of a Mac with an M5 Pro on 20 December 2026, before the set moved
+here, so the times aren't the box's: on its processor they'll be slower, and they're what decides
+between the models that read well. Clef Flash hasn't been run.
+
+| | Category, one step | Use case, one step | Off topic turned away | Real questions let through | Needs found | A question, middle |
+| --- | --- | --- | --- | --- | --- | --- |
+| Kev 0.8B | 73% (38 of 52) | 56% (29 of 52) | 100% (18 of 18) | 37% (34 of 91) | 64% (7 of 11) | 0.8 s |
+| d3 lite | 88% (46 of 52) | 79% (41 of 52) | 89% (16 of 18) | 80% (73 of 91) | 91% (10 of 11) | 0.7 s |
+| d3 nano | 96% (50 of 52) | 92% (48 of 52) | 100% (18 of 18) | 84% (76 of 91) | 64% (7 of 11) | 1.2 s |
+| Kev 4B | 92% (48 of 52) | 87% (45 of 52) | 100% (18 of 18) | 66% (60 of 91) | 82% (9 of 11) | 3.0 s |
+| H2O Lightning 4B | 90% (47 of 52) | 79% (41 of 52) | 94% (17 of 18) | 95% (86 of 91) | 91% (10 of 11) | 2.5 s |
+| Nemotron 3.5 Decision 8B | 96% (50 of 52) | 92% (48 of 52) | 94% (17 of 18) | 92% (84 of 91) | 100% (11 of 11) | 7.8 s |
+| d3 flash | 98% (51 of 52) | 90% (47 of 52) | 94% (17 of 18) | 92% (84 of 91) | 91% (10 of 11) | 4.8 s |
+| Qwen3.6 35B, a chat model, for comparison | 85% (44 of 52) | 81% (42 of 52) | 100% (18 of 18) | 97% (88 of 91) | 100% (11 of 11) | 2.5 s |
+| The site's word matcher today | 50% (26 of 52) | | 39% (7 of 18) | | | |
+| The site's search today | 44% (23 of 52) | | 83% (15 of 18) | | | |
+
+Qwen was asked one lettered question at a time and read by the weight on each letter, not through
+this command. The site's two are marked kindly: any category that has what they read counts.
+
+- 52 one-step test cases tell 50% from 85%, and not 90% from 96%. One case is two points.
+- Eight labels for needs were corrected after reading Qwen's misses, so its 100% there flatters it.
+- Two of the four questions with an instruction planted in them steered Qwen to the category the
+  instruction named. A decision model can still only choose from the list, so whoever plants one
+  gets a worse answer for themselves and nothing else happens.
+
 ## When it doesn't work
 
 - **`vulkaninfo` shows llvmpipe and no Radeon.** The firmware or Mesa is missing or old: section 1.

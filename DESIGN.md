@@ -1303,9 +1303,22 @@ small, they use the standard library only, and they treat everything above as da
   - *Not through the router.* It keeps one model loaded, so every one of these would throw out the
     model a test is using. On the processor is also where one would run for good, next to the judge,
     so the times it measures are the ones that count.
-  - *The set is a file, not built in.* The bench's private set is Go, because a case there is a server
-    that behaves badly. A case here is a sentence and the right option, so it's data, and trying a
-    new set needs no build. It's private for the bench's reason, and goes in `private/`.
+  - *A set is data, not Go.* The bench's private set is Go, because a case there is a server that
+    behaves badly. A case here is a sentence and the right option, so it's data, and trying a new
+    set needs no build: `-set` takes a file.
+  - *Anchor Terminal's set is public and built in* (`decide/ask.json`, 21 December 2026). Quynh: "the
+    evals for the decision model can actually live inside anchorlab public repo that's not a
+    problem". It had been kept in the site's private repository for the bench's reason, that a
+    public set of answers is one a model can be tuned to. That reason holds for the bench, where a
+    server's maker could learn how to pass. Here we choose between models other people trained and
+    tune none of them, so a public set can't flatter a model of ours, and the set is better where
+    the command that runs it is: the box runs it with no file to copy over, and anyone can see how
+    the choice was made. If a publisher trains on it, real questions replace it.
+  - *The site's measures are scored here* (`decide/reading.go`), as Go, so the repository stays
+    standard library only. They were a Python script in the site's repository, and the Go gives the
+    same counts and lines as it did on every saved run, checked before the script was taken out.
+    A labelled set is read whole: a case with a label it can't score against the questions offered
+    (a category that isn't one, a need nothing asks about) stops it before a model is loaded.
   - *The questions are sent as they're written,* byte order and all: these models can answer
     differently when the options come in another order, and an order the program picked would change
     the score.
@@ -1575,6 +1588,10 @@ real run, because the page should be shaped by what the results look like.
   its shape, one long in shape offered empty). Not run on the box or with a real model.
 
 ## Open
+
+- **The ask set's labels haven't been read by a person.** One person's assistant wrote the questions
+  and the labels in one sitting, on 20 December 2026. Quynh or Vlad reads them, and real questions
+  replace some once people ask any. Its categories are the site's from that day too.
 
 - **The decision models on the box.** `anchor-lab decide` is tested against a stand-in for llama.cpp's
   server. It hasn't loaded a real model on the box, so how long one takes on its processor isn't

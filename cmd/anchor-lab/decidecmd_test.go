@@ -82,3 +82,55 @@ func TestDecide(t *testing.T) {
 		}
 	}
 }
+
+// The built-in set of questions put to Anchor Terminal, against a stand-in that reads every one as a
+// task: every case is answered, use cases are asked after the category, and each model's answers go
+// in a file of their own.
+func TestDecideAsk(t *testing.T) {
+	cases, usecases := 0, 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Questions map[string]struct {
+				Type     string
+				Criteria map[string]string
+			}
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		if _, ok := req.Questions["kind"]; ok {
+			cases++
+		}
+		if _, ok := req.Questions["usecase"]; ok {
+			usecases++
+		}
+		answers := map[string]any{}
+		for n, q := range req.Questions {
+			if q.Type == "noul" {
+				answers[n] = map[string]any{"noul": 0.3}
+				continue
+			}
+			p := map[string]float64{}
+			for o := range q.Criteria {
+				p[o] = 0.01
+			}
+			if n == "kind" {
+				p["task"] = 0.9
+			}
+			answers[n] = map[string]any{"probabilities": p}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"answers": answers})
+	}))
+	defer srv.Close()
+	out := t.TempDir()
+	for _, m := range []string{"kev-0.8b", "d3-nano"} {
+		if err := decideCmd([]string{"-set", "ask", "-model", m, "-url", srv.URL, "-out", out}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(out, "ask", "d3-nano.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Count(string(b), "\n"); cases != 2*(lines-1) || lines < 150 || usecases == 0 {
+		t.Errorf("%d cases asked, %d use cases, %d lines", cases, usecases, lines)
+	}
+}

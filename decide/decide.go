@@ -2,8 +2,9 @@
 // picks from options it's given, or says yes or no, and writes nothing. llama.cpp's server answers
 // for one at POST /v1/systemone, with the weight the model put on every option.
 //
-// The set is a file, read when it runs and never built in, because a public set of known answers is
-// one a model can be tuned to. The sample here (sample.json) shows the format.
+// A set is a file in the format SetVersion. Two are built in: a small sample that shows the format
+// (sample.json), and the set for asking Anchor Terminal about tools in your own words (ask.json),
+// whose cases carry labels that Reading scores. Any other set is a file read when it runs.
 package decide
 
 import (
@@ -33,6 +34,8 @@ var Sample []byte
 type Set struct {
 	V    string `json:"v"`
 	Name string `json:"name"`
+	// About says what the set is for, in a sentence or two.
+	About string `json:"about,omitempty"`
 	// Questions are asked of every case in one request. They go to the server as they're written
 	// here, in this order: a model can answer differently when its options come in another one.
 	Questions json.RawMessage `json:"questions"`
@@ -58,6 +61,11 @@ type Case struct {
 	ID    string              `json:"id"`
 	State string              `json:"state"`
 	Want  map[string][]string `json:"want,omitempty"`
+	// Split is dev or test, in a labelled set: the lines a reading needs are set on the dev cases,
+	// and only the test cases are reported.
+	Split string `json:"split,omitempty"`
+	// Label is how the case should be read, in a set of questions put to a directory of tools.
+	Label *Label `json:"label,omitempty"`
 }
 
 // Read reads a set and checks it, so a mistake in it is found before a model is loaded.
@@ -115,6 +123,9 @@ func Read(b []byte) (*Set, error) {
 	}
 	if len(s.Cases) == 0 {
 		return nil, errors.New("the set has no cases")
+	}
+	if err := s.checkLabels(); err != nil {
+		return nil, err
 	}
 	return s, nil
 }

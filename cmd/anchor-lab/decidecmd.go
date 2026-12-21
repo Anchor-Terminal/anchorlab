@@ -42,11 +42,12 @@ type decideHead struct {
 // another, each in a llama.cpp server of its own on the processor. The lab's own server and its
 // model aren't touched. It runs as whoever types it and needs no root.
 //
-//	anchor-lab decide -model kev-0.8b                          the public sample
-//	anchor-lab decide -set private/my-set.json -model all      every decision model that's here
+//	anchor-lab decide -model kev-0.8b                          the sample
+//	anchor-lab decide -set ask -model all                      Anchor Terminal's questions, every decision model that's here
+//	anchor-lab decide -set private/my-set.json -model all      a set of your own
 func decideCmd(args []string) error {
 	fs := flag.NewFlagSet("decide", flag.ExitOnError)
-	setFile := fs.String("set", "", "the questions, a file in the format "+decide.SetVersion+" (empty: the public sample)")
+	setFile := fs.String("set", "", "the questions: ask, the built-in set of questions put to Anchor Terminal; a file in the format "+decide.SetVersion+"; or empty, the sample")
 	model := fs.String("model", "", "which models, with commas between, or all that are downloaded: "+strings.Join(models.Decide(), ", "))
 	out := fs.String("out", "private/decide", "the folder for the answers, <set>/<model>.ndjson")
 	dir := fs.String("models", envOr("MODELS", "/srv/models"), "the models folder")
@@ -56,7 +57,11 @@ func decideCmd(args []string) error {
 	base := fs.String("url", "", "ask a server that's running on this machine already, with the one -model in it")
 	fs.Parse(args)
 	b := decide.Sample
-	if *setFile != "" {
+	switch *setFile {
+	case "":
+	case "ask":
+		b = decide.Ask
+	default:
 		var err error
 		if b, err = os.ReadFile(*setFile); err != nil {
 			return err
@@ -76,6 +81,7 @@ func decideCmd(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	sum := sha256.Sum256(b)
+	var readings []namedReading
 	for _, name := range names {
 		path := filepath.Join(*out, set.Name, name+".ndjson")
 		head := decideHead{V: decide.ResultVersion, Set: set.Name, SetSum: hex.EncodeToString(sum[:]), Model: name, File: models.File(name),
@@ -83,16 +89,62 @@ func decideCmd(args []string) error {
 		if *base != "" {
 			head.Threads = 0 // somebody else's server: how it runs isn't known here
 		}
-		if err := decideOne(ctx, set, head, path, func() (string, func(), error) {
+		rd, err := decideOne(ctx, set, head, path, func() (string, func(), error) {
 			if *base != "" {
 				return *base, func() {}, nil
 			}
 			return startDecider(ctx, *llama, filepath.Join(*dir, models.Path(name)), path+".log", *port, *threads)
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
+		if rd != nil {
+			readings = append(readings, namedReading{name, rd})
+		}
+	}
+	if len(readings) > 1 {
+		printReadings(readings)
 	}
 	return nil
+}
+
+type namedReading struct {
+	model string
+	*decide.Reading
+}
+
+// printReading is one model's reading of a labelled set: the lines it was given, and each measure
+// on the test cases.
+func printReading(rd *decide.Reading) {
+	l := rd.Lines
+	fmt.Printf("  lines, set on the dev cases: off topic %.2f, misuse %.2f, clear %.2f, several %.2f, a need %.2f\n",
+		l.OffTopic, l.Misuse, l.Clear, l.Several, l.Need)
+	for _, m := range rd.Test {
+		fmt.Printf("  %-40s %s\n", m.Name, shareOf(m))
+	}
+}
+
+// printReadings puts the models' readings side by side, for the test cases.
+func printReadings(rs []namedReading) {
+	fmt.Printf("\n%-40s", "the test cases")
+	for _, r := range rs {
+		fmt.Printf("%18.16s", r.model)
+	}
+	fmt.Println()
+	for i, m := range rs[0].Test {
+		fmt.Printf("%-40s", m.Name)
+		for _, r := range rs {
+			fmt.Printf("%18s", shareOf(r.Test[i]))
+		}
+		fmt.Println()
+	}
+}
+
+func shareOf(m decide.Measure) string {
+	if m.Of == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%d%% (%d/%d)", (200*m.Right+m.Of)/(2*m.Of), m.Right, m.Of)
 }
 
 // decideModels is the models asked for, each one in the list and, unless a server has it already,
@@ -134,30 +186,31 @@ func decideModels(arg, dir string, running bool) ([]string, error) {
 }
 
 // decideOne is one model over the set. What an earlier run answered is kept, and the model is only
-// loaded when there's something left to ask.
-func decideOne(ctx context.Context, set *decide.Set, head decideHead, path string, start func() (string, func(), error)) error {
+// loaded when there's something left to ask. A labelled set's reading comes back, to be put beside
+// the other models'.
+func decideOne(ctx context.Context, set *decide.Set, head decideHead, path string, start func() (string, func(), error)) (*decide.Reading, error) {
 	done, fresh, err := decideDone(path, head)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(done) < len(set.Cases) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return err
+			return nil, err
 		}
 		base, end, err := start()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer end()
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer f.Close()
 		enc := json.NewEncoder(f)
 		if fresh {
 			if err := enc.Encode(head); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		sv := decide.Server{Base: base, Client: &http.Client{Timeout: 10 * time.Minute}}
@@ -165,7 +218,7 @@ func decideOne(ctx context.Context, set *decide.Set, head decideHead, path strin
 			fmt.Fprintf(os.Stderr, "%s: %d of %d\n", head.Model, len(done)+1, len(set.Cases))
 			return enc.Encode(a)
 		}); err != nil {
-			return fmt.Errorf("%w (%d of %d are kept in %s, and the same command goes on from there)", err, len(done), len(set.Cases), path)
+			return nil, fmt.Errorf("%w (%d of %d are kept in %s, and the same command goes on from there)", err, len(done), len(set.Cases), path)
 		}
 	}
 	ms := make([]int64, 0, len(done))
@@ -174,10 +227,18 @@ func decideOne(ctx context.Context, set *decide.Set, head decideHead, path strin
 	}
 	sort.Slice(ms, func(i, j int) bool { return ms[i] < ms[j] })
 	fmt.Printf("%s on %s: %d cases, middle %d ms, slowest twentieth from %d ms, in %s\n", head.Model, set.Name, len(ms), ms[len(ms)/2], ms[len(ms)*19/20], path)
+	if set.Labelled() {
+		rd, err := set.Reading(done)
+		if err != nil {
+			return nil, err
+		}
+		printReading(rd)
+		return rd, nil
+	}
 	for _, s := range set.Score(done) {
 		fmt.Printf("  %-14s %d of %d\n", s.Question, s.Right, s.Of)
 	}
-	return nil
+	return nil, nil
 }
 
 // decideDone reads the answers a file has already. Answers to another set, or from another build of

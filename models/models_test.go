@@ -31,7 +31,8 @@ func TestSizes(t *testing.T) {
 
 // A preset's name is what llama-server serves the model as, so none has a colon: llama-server reads
 // the part after one as a quant tag and rewrites it (qwen3.8-27b:t0.6 came out as qwen3.8-27b:6).
-// Every model in models.txt has a preset of the same name, apart from the judge.
+// Every model in models.txt has a preset of the same name, apart from the judge
+// and the decision models.
 func TestPresetNames(t *testing.T) {
 	b, err := os.ReadFile("presets.ini")
 	if err != nil {
@@ -51,8 +52,18 @@ func TestPresetNames(t *testing.T) {
 			sections[name] = true
 		}
 	}
+	alone := map[string]bool{Judge: true} // each has a server of its own, and no preset
+	for _, m := range Decide() {
+		alone[m] = true
+		if sections[m] || Path(m) == "" || File(m) == "" {
+			t.Errorf("%s, a decision model: a preset %v, path %q, hash %q", m, sections[m], Path(m), File(m))
+		}
+	}
+	if len(alone) < 2 {
+		t.Error("no decision models in models.txt")
+	}
 	for m := range Sizes() {
-		if !sections[m] && m != Judge { // the judge has a server of its own, and no preset
+		if !sections[m] && !alone[m] {
 			t.Errorf("%s is in models.txt with no preset", m)
 		}
 	}

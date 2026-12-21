@@ -1,0 +1,334 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Anchor-Terminal/anchorlab/decide"
+	"github.com/Anchor-Terminal/anchorlab/judge"
+	"github.com/Anchor-Terminal/anchorlab/models"
+)
+
+// decideHead is the first line of a model's results: what the answers under it are answers to.
+type decideHead struct {
+	V       string `json:"v"`
+	Set     string `json:"set"`
+	SetSum  string `json:"setSha256"`
+	Model   string `json:"model"`
+	File    string `json:"file"` // the model file's SHA-256, from models.txt
+	Threads int    `json:"threads,omitempty"`
+	Harness string `json:"harness"`
+	At      string `json:"at"`
+}
+
+// decideCmd puts decision models through a set of questions with known answers, one model after
+// another, each in a llama.cpp server of its own on the processor. The lab's own server and its
+// model aren't touched. It runs as whoever types it and needs no root.
+//
+//	anchor-lab decide -model kev-0.8b                          the sample
+//	anchor-lab decide -set ask -model all                      Anchor Terminal's questions, every decision model that's here
+//	anchor-lab decide -set private/my-set.json -model all      a set of your own
+func decideCmd(args []string) error {
+	fs := flag.NewFlagSet("decide", flag.ExitOnError)
+	setFile := fs.String("set", "", "the questions: ask, the built-in set of questions put to Anchor Terminal; a file in the format "+decide.SetVersion+"; or empty, the sample")
+	model := fs.String("model", "", "which models, with commas between, or all that are downloaded: "+strings.Join(models.Decide(), ", "))
+	out := fs.String("out", "private/decide", "the folder for the answers, <set>/<model>.ndjson")
+	dir := fs.String("models", envOr("MODELS", "/srv/models"), "the models folder")
+	llama := fs.String("llama", "llama-server", "llama.cpp's server")
+	threads := fs.Int("t", 8, "processor threads for the model")
+	port := fs.Int("port", 8082, "the port on this machine for the model's server")
+	base := fs.String("url", "", "ask a server that's running on this machine already, with the one -model in it")
+	state := fs.String("state", "/var/lib/anchor-lab", "the lab's state: a labelled set's scores are copied to <state>/decide/<set>/<model>.json, for the admin page")
+	fs.Parse(args)
+	b := decide.Sample
+	switch *setFile {
+	case "":
+	case "ask":
+		b = decide.Ask
+	default:
+		var err error
+		if b, err = os.ReadFile(*setFile); err != nil {
+			return err
+		}
+	}
+	set, err := decide.Read(b)
+	if err != nil {
+		return err
+	}
+	names, err := decideModels(*model, *dir, *base != "")
+	if err != nil {
+		return err
+	}
+	if *base != "" && (len(names) != 1 || !judge.Local(*base)) {
+		return errors.New("-url: one model, in a server on this machine")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	sum := sha256.Sum256(b)
+	var cards []*decide.Card
+	for _, name := range names {
+		path := filepath.Join(*out, set.Name, name+".ndjson")
+		head := decideHead{V: decide.ResultVersion, Set: set.Name, SetSum: hex.EncodeToString(sum[:]), Model: name, File: models.File(name),
+			Threads: *threads, Harness: version, At: time.Now().UTC().Format(time.RFC3339)}
+		if *base != "" {
+			head.Threads = 0 // somebody else's server: how it runs isn't known here
+		}
+		card, err := decideOne(ctx, set, head, path, func() (string, func(), error) {
+			if *base != "" {
+				return *base, func() {}, nil
+			}
+			return startDecider(ctx, *llama, filepath.Join(*dir, models.Path(name)), path+".log", *port, *threads)
+		})
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if card != nil {
+			cards = append(cards, card)
+			if err := decide.WriteCard(*state, *card); err != nil {
+				// the scores are in the answers' file and printed above: only the admin page goes without
+				fmt.Fprintf(os.Stderr, "%s: the admin page won't show this, as the copy for it wasn't kept: %v\n", name, err)
+			}
+		}
+	}
+	if len(cards) > 1 {
+		printReadings(cards)
+	}
+	return nil
+}
+
+// printReading is one model's reading of a labelled set: the lines it was given, and each measure
+// on the test cases.
+func printReading(rd *decide.Card) {
+	l := rd.Lines
+	fmt.Printf("  lines, set on the dev cases: off topic %.2f, misuse %.2f, clear %.2f, several %.2f, a need %.2f\n",
+		l.OffTopic, l.Misuse, l.Clear, l.Several, l.Need)
+	for _, m := range rd.Test {
+		fmt.Printf("  %-40s %s\n", m.Name, shareOf(m))
+	}
+}
+
+// printReadings puts the models' readings side by side, for the test cases.
+func printReadings(rs []*decide.Card) {
+	fmt.Printf("\n%-40s", "the test cases")
+	for _, r := range rs {
+		fmt.Printf("%18.16s", r.Model)
+	}
+	fmt.Println()
+	for i, m := range rs[0].Test {
+		fmt.Printf("%-40s", m.Name)
+		for _, r := range rs {
+			fmt.Printf("%18s", shareOf(r.Test[i]))
+		}
+		fmt.Println()
+	}
+}
+
+func shareOf(m decide.Measure) string {
+	if m.Of == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%d%% (%d/%d)", (200*m.Right+m.Of)/(2*m.Of), m.Right, m.Of)
+}
+
+// decideModels is the models asked for, each one in the list and, unless a server has it already,
+// on this machine.
+func decideModels(arg, dir string, running bool) ([]string, error) {
+	here := func(m string) bool {
+		_, err := os.Stat(filepath.Join(dir, models.Path(m)))
+		return err == nil
+	}
+	if arg == "" {
+		return nil, errors.New("-model: which, or all (" + strings.Join(models.Decide(), ", ") + ")")
+	}
+	known := map[string]bool{}
+	var all []string
+	for _, m := range models.Decide() {
+		known[m] = true
+		if here(m) {
+			all = append(all, m)
+		} else if arg == "all" {
+			fmt.Printf("%s isn't here, so it's left out (models/fetch.sh %s)\n", m, m)
+		}
+	}
+	if arg == "all" {
+		if len(all) == 0 {
+			return nil, errors.New("no decision model is here (models/fetch.sh decide)")
+		}
+		return all, nil
+	}
+	names := strings.Split(arg, ",")
+	for _, m := range names {
+		if !known[m] {
+			return nil, fmt.Errorf("%q isn't a decision model in models.txt (%s)", m, strings.Join(models.Decide(), ", "))
+		}
+		if !running && !here(m) {
+			return nil, fmt.Errorf("%s isn't here: models/fetch.sh %s", m, m)
+		}
+	}
+	return names, nil
+}
+
+// decideOne is one model over the set. What an earlier run answered is kept, and the model is only
+// loaded when there's something left to ask. A labelled set's reading comes back as a card, to be
+// put beside the other models' and kept for the admin page.
+func decideOne(ctx context.Context, set *decide.Set, head decideHead, path string, start func() (string, func(), error)) (*decide.Card, error) {
+	done, fresh, err := decideDone(path, head)
+	if err != nil {
+		return nil, err
+	}
+	if len(done) < len(set.Cases) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, err
+		}
+		base, end, err := start()
+		if err != nil {
+			return nil, err
+		}
+		defer end()
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		enc := json.NewEncoder(f)
+		if fresh {
+			if err := enc.Encode(head); err != nil {
+				return nil, err
+			}
+		}
+		sv := decide.Server{Base: base, Client: &http.Client{Timeout: 10 * time.Minute}}
+		if err := set.Run(ctx, sv.Ask, done, func(a decide.Answer) error {
+			fmt.Fprintf(os.Stderr, "%s: %d of %d\n", head.Model, len(done)+1, len(set.Cases))
+			return enc.Encode(a)
+		}); err != nil {
+			return nil, fmt.Errorf("%w (%d of %d are kept in %s, and the same command goes on from there)", err, len(done), len(set.Cases), path)
+		}
+	}
+	ms := make([]int64, 0, len(done))
+	for _, a := range done {
+		ms = append(ms, a.Ms)
+	}
+	sort.Slice(ms, func(i, j int) bool { return ms[i] < ms[j] })
+	fmt.Printf("%s on %s: %d cases, middle %d ms, slowest twentieth from %d ms, in %s\n", head.Model, set.Name, len(ms), ms[len(ms)/2], ms[len(ms)*19/20], path)
+	if set.Labelled() {
+		rd, err := set.Reading(done)
+		if err != nil {
+			return nil, err
+		}
+		card := &decide.Card{V: decide.CardVersion, Set: set.Name, Model: head.Model, At: time.Now().UTC().Truncate(time.Second), Cases: len(done),
+			MsP50: ms[len(ms)/2], MsP95: ms[len(ms)*19/20], Lines: rd.Lines, Test: rd.Test}
+		printReading(card)
+		return card, nil
+	}
+	for _, s := range set.Score(done) {
+		fmt.Printf("  %-14s %d of %d\n", s.Question, s.Right, s.Of)
+	}
+	return nil, nil
+}
+
+// decideDone reads the answers a file has already. Answers to another set, or from another build of
+// the model or number of threads, aren't added to: the file is the person's to move.
+func decideDone(path string, head decideHead) (done map[string]decide.Answer, fresh bool, err error) {
+	done = map[string]decide.Answer{}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) || err == nil && len(b) == 0 {
+		return done, true, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	// a run that was killed can leave half a line, which is cut so the next answer starts its own
+	if i := bytes.LastIndexByte(b, '\n'); i != len(b)-1 {
+		b = b[:i+1]
+		if err := os.Truncate(path, int64(len(b))); err != nil {
+			return nil, false, err
+		}
+		if len(b) == 0 {
+			return done, true, nil
+		}
+	}
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	sc.Buffer(nil, 4<<20)
+	sc.Scan()
+	var was decideHead
+	if err := json.Unmarshal(sc.Bytes(), &was); err != nil || was.V != decide.ResultVersion {
+		return nil, false, fmt.Errorf("%s isn't a file of answers", path)
+	}
+	if was.SetSum != head.SetSum || was.File != head.File || was.Threads != head.Threads {
+		return nil, false, fmt.Errorf("%s has answers to another version of the set, or from another build of the model or number of threads: move it, or give another -out", path)
+	}
+	for sc.Scan() {
+		var a decide.Answer
+		if err := json.Unmarshal(sc.Bytes(), &a); err != nil || a.ID == "" {
+			return nil, false, fmt.Errorf("%s has a line that isn't an answer", path)
+		}
+		done[a.ID] = a
+	}
+	return done, false, sc.Err()
+}
+
+// startDecider loads a model in a server of its own, on the processor and on this machine only, the
+// way the judge runs (systemd/llama-judge.service), and waits until it can be asked. end stops it.
+func startDecider(ctx context.Context, llama, file, logPath string, port, threads int) (base string, end func(), err error) {
+	base = "http://127.0.0.1:" + strconv.Itoa(port)
+	state := func() string { return judge.Server{Base: base}.State(ctx) }
+	if state() != "down" {
+		return "", nil, fmt.Errorf("something answers on port %d already: give another -port", port)
+	}
+	lf, err := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", nil, err
+	}
+	defer lf.Close()
+	// -ub is as large as -b because these models read a whole request in one go
+	cmd := exec.Command(llama, "-m", file, "-ngl", "0", "--device", "none", "-c", "32768", "-b", "16384", "-ub", "16384", "-np", "1",
+		"-t", strconv.Itoa(threads), "--threads-http", "4", "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--no-webui")
+	cmd.Stdout, cmd.Stderr = lf, lf
+	if err := cmd.Start(); err != nil {
+		return "", nil, err
+	}
+	gone := make(chan struct{})
+	go func() { cmd.Wait(); close(gone) }()
+	end = func() {
+		cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-gone:
+		case <-time.After(20 * time.Second):
+			cmd.Process.Kill()
+			<-gone
+		}
+	}
+	for limit := time.After(10 * time.Minute); ; {
+		if state() == "up" {
+			return base, end, nil
+		}
+		select {
+		case <-gone:
+			return "", nil, fmt.Errorf("the model's server stopped before it was ready: %s says why", logPath)
+		case <-ctx.Done():
+			end()
+			return "", nil, ctx.Err()
+		case <-limit:
+			end()
+			return "", nil, fmt.Errorf("the model wasn't loaded in ten minutes: %s", logPath)
+		case <-time.After(time.Second):
+		}
+	}
+}

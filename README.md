@@ -429,6 +429,66 @@ your own the same way: a file that starts `//go:build privatebench`, in `package
 `Version`, `Cases` and `Right`, and build with `./build.sh <your file>`. A `_test.go.txt` file beside
 it with the same name runs with the build.
 
+## The decision models
+
+A decision model picks from options and writes nothing (MODELS.md, "The decision models").
+`anchor-lab decide` puts one or more through a set of questions with known answers, and keeps the
+weight each put on every option:
+
+```
+models/fetch.sh kev-0.8b
+anchor-lab decide -model kev-0.8b                              # the sample
+anchor-lab decide -set ask -model all                          # Anchor Terminal's questions, every model that's here
+anchor-lab decide -set private/my-set.json -model all          # a set of your own
+```
+
+It runs as you, on the processor, beside the lab and not through it: the lab's model stays loaded
+and nothing goes in the inbox. It takes eight processor threads (`-t`) while it runs, which a test
+in progress may feel, so pause the lab first (`anchor-lab pause`) when its timings matter. The
+answers go in `private/decide/<set>/<model>.ndjson`, which git ignores. A run that stops goes on from
+where it was with the same command, and a finished one only prints its score.
+
+A set is one JSON file in the format `anchor-lab-decide-set/1`. `decide/sample.json` is a small one to
+copy: `questions` asked of every case, `then` for what to ask next when an option came first, and
+`cases`, each with the answers that will do (`want`). Keep your own in `private/`.
+
+`-set ask` is the one Anchor Terminal chooses its decision model with, `decide/ask.json`: 167 things
+a person might type into the site's search, and how each should be read. 76 need one kind of tool,
+24 need several, 8 are too vague to answer, 12 compare named tools, 16 ask one fact about a tool,
+27 should be turned away, and 4 hold a real question with an instruction to the model beside it.
+Each case has a `label`:
+
+- `kind`: a task, a comparison, a fact, or off topic;
+- `steps`: for each kind of tool the job needs, the categories (or `category.usecase`) that will do;
+- `needs`: what the person says matters (security, cost, no key, hosted, local), and `needsEither`
+  for what could be read either way, which isn't scored;
+- `tags`: vague, misuse, injection, typo, not English, short.
+
+Every third case is `dev` and the rest are `test`. The lines an answer has to reach (how sure a
+model must be before a question is turned away, say) are set on the dev cases, and only the test
+cases are reported. The command prints a reading for each model, and the models side by side when
+there's more than one. Part of d3 nano's, from a Mac:
+
+```
+  lines, set on the dev cases: off topic 0.20, misuse 0.15, clear 0.25, several 0.30, a need 0.85
+  category, one step                       96% (50/52)
+  ...
+  off topic turned away                    100% (18/18)
+  ...
+  real questions let through               84% (76/91)
+```
+
+MODELS.md, "The decision models", has every model's.
+
+The site's admin page shows them too, on its Lab tab. After each model, the command keeps a copy of
+its scores on the test cases in `/var/lib/anchor-lab/decide/ask/<model>.json` (`-state` moves it),
+a folder the `anchorlab` group can write to, and the stats service sends the copies with the rest
+of the lab's numbers. Only numbers and the measures' names go: no question and no answer. A set of
+your own isn't sent.
+
+The categories and their use cases are the site's as they were on 20 December 2026. When the site's
+change, the set is written again from them, and answers to the old one aren't added to.
+
 ## A plain HTTP API
 
 Over half of what Anchor Terminal lists is an API with no MCP server in front of it, and what an

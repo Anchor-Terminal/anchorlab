@@ -32,6 +32,31 @@ func Sizes() map[string]int64 {
 // judge of pictures, which runs in a server of its own (systemd/llama-judge.service).
 const Judge = "shieldstral-1.0-3b"
 
+// decideFolder is where the decision models are in the models folder, and how models.txt marks one.
+// They have no preset either: `anchor-lab decide` loads each in a server of its own.
+const decideFolder = "decide/"
+
+// Decide is the decision models in models.txt, in its order.
+func Decide() []string {
+	var out []string
+	for _, line := range strings.Split(list, "\n") {
+		if f := strings.Fields(line); len(f) >= 6 && !strings.HasPrefix(f[0], "#") && strings.HasPrefix(f[1], decideFolder) {
+			out = append(out, f[0])
+		}
+	}
+	return out
+}
+
+// Path is where a model's first file is in the models folder: "" for a model that isn't in the list.
+func Path(model string) string {
+	for _, line := range strings.Split(list, "\n") {
+		if f := strings.Fields(line); len(f) >= 6 && f[0] == model {
+			return f[1] + "/" + f[3]
+		}
+	}
+	return ""
+}
+
 //go:embed presets.ini
 var presets string
 

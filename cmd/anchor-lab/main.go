@@ -8,6 +8,7 @@
 //	anchor-lab sync      what the site's server may ask over SSH: "export N" or "targets"
 //	anchor-lab stats     numbers about the lab over HTTP, for the site's admin page and nobody else
 //	anchor-lab judge     ask the judge about a picture, from a terminal on the box
+//	anchor-lab decide    put decision models through questions with known answers, on the processor
 //	anchor-lab status    the lab from a terminal: on the box, or -from the box's stats
 //	anchor-lab model     which model the lab uses; `model use <name>` switches it
 //	anchor-lab pause     stop the lab for a while (-for 8h), or -off to go on now
@@ -52,7 +53,7 @@ var version = "dev" // set with -ldflags "-X main.version=..."
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: anchor-lab run | bench | eval | preflight | cell | sync | stats | judge | status | model | targets | retest | pause | skip | api | boxkey | version")
+		fmt.Fprintln(os.Stderr, "usage: anchor-lab run | bench | eval | preflight | cell | sync | stats | judge | decide | status | model | targets | retest | pause | skip | api | boxkey | version")
 		os.Exit(2)
 	}
 	var err error
@@ -72,6 +73,8 @@ func main() {
 		err = statsCmd(args)
 	case "judge":
 		err = judgeCmd(args)
+	case "decide":
+		err = decideCmd(args)
 	case "status":
 		err = statusCmd(args, os.Stdout)
 	case "model":

@@ -4,7 +4,8 @@
 #   models/fetch.sh list                  what's in the list, and what's here already
 #   models/fetch.sh gpt-oss-120b          one model (every file it has)
 #   models/fetch.sh current               the model the lab uses now, if any of its files is missing
-#   models/fetch.sh all                   every model, about 1.02 TB
+#   models/fetch.sh all                   every model the lab can use, about 1.02 TB
+#   models/fetch.sh decide                the decision models, about 32 GB (anchor-lab decide)
 #   models/fetch.sh -check all            hash what's here again, download nothing
 #   models/fetch.sh remove qwen3.6-27b    delete a model's files (not the one the lab uses)
 #   models/fetch.sh swap OLD NEW          download NEW, switch the lab to it, then delete OLD
@@ -24,7 +25,7 @@ list="$here/models.txt"
 MODELS="${MODELS:-/srv/models}"
 check=0
 if [ "${1:-}" = "-check" ]; then check=1; shift; fi
-[ $# -gt 0 ] || { sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 
 rows() { grep -v '^\s*#' "$list" | grep -v '^\s*$'; }
 names() { rows | awk '{print $1}' | uniq; }
@@ -130,7 +131,8 @@ if [ "$1" = "swap" ]; then
 fi
 
 want=("$@")
-[ "$1" = "all" ] && mapfile -t want < <(names)
+[ "$1" = "all" ] && mapfile -t want < <(rows | awk '$2 !~ /^decide\// {print $1}' | uniq)
+[ "$1" = "decide" ] && mapfile -t want < <(rows | awk '$2 ~ /^decide\// {print $1}' | uniq)
 # the model the lab uses now (deploy.sh asks for it): what's here and checked is passed over in a
 # moment, so this downloads only what's missing or changed in models.txt
 if [ "$1" = "current" ]; then

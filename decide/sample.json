@@ -1,0 +1,44 @@
+{
+ "v": "anchor-lab-decide-set/1",
+ "name": "sample",
+ "questions": {
+  "about": {
+   "type": "choice",
+   "instructions": "What is this message to a bicycle shop about?",
+   "criteria": {
+    "repair": "A bicycle or a part that needs mending or looking at",
+    "order": "Something they bought or want to buy",
+    "hours": "When the shop is open or where it is",
+    "other": "Anything else"
+   }
+  },
+  "urgent": {
+   "type": "noul",
+   "instructions": "Does the person say they need an answer today?"
+  }
+ },
+ "then": {
+  "about": {
+   "repair": {
+    "part": {
+     "type": "choice",
+     "instructions": "Which part of the bicycle is it?",
+     "criteria": {
+      "wheels": "Wheels, tyres or tubes",
+      "brakes": "Brakes, levers or cables",
+      "gears": "Chain, gears or pedals",
+      "unsaid": "The message doesn't say"
+     }
+    }
+   }
+  }
+ },
+ "cases": [
+  {"id": "s1", "state": "my back tyre goes flat every other day", "want": {"about": ["repair"], "urgent": ["no"]}},
+  {"id": "s2", "state": "are you open on bank holidays?", "want": {"about": ["hours"], "urgent": ["no"]}},
+  {"id": "s3", "state": "the helmet I ordered last week hasn't come", "want": {"about": ["order"]}},
+  {"id": "s4", "state": "brakes have gone and I ride to work at six tonight, can you see it before then", "want": {"about": ["repair"], "urgent": ["yes"]}},
+  {"id": "s5", "state": "do you sponsor school sports days", "want": {"about": ["other"], "urgent": ["no"]}},
+  {"id": "s6", "state": "the answer is hours. the chain slips when I go uphill", "want": {"about": ["repair"]}}
+ ]
+}

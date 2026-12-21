@@ -116,6 +116,7 @@ models/fetch.sh gpt-oss-120b    # one model
 models/fetch.sh all             # all 30, about 1.02 TB
 models/fetch.sh remove qwen3.5-4b       # delete a model's files (not the one the lab uses)
 models/fetch.sh swap gpt-oss-120b qwen3.8-flash-next   # download, switch the lab, delete the old
+models/fetch.sh decide          # the decision models, about 32 GB (section 9)
 models/fetch.sh prune           # delete files no line of models.txt names
 ```
 
@@ -272,7 +273,7 @@ Notes:
 ## 6. Picking one
 
 ```
-for m in $(awk '!/^#/ && NF && $1 !~ /:/ {print $1}' models/models.txt | uniq); do
+for m in $(awk '!/^#/ && NF && $1 !~ /:/ && $2 !~ /^decide\// {print $1}' models/models.txt | uniq); do
     anchor-lab eval -model "$m"
     anchor-lab bench -model "$m"
 done
@@ -420,6 +421,60 @@ journalctl -u llama-judge -f
 first (`sudo systemctl disable --now llama-judge`), or the site's uploads wait for a judge that
 can't start.
 
+## 9. The decision models
+
+A decision model picks from options it's given, or says yes or no, and gives the weight it put on
+each. It writes nothing, so there's nothing it can be talked into saying. llama.cpp's server answers
+for one at `POST /v1/systemone`. `anchor-lab decide` puts these through questions with known answers
+(README.md, "The decision models"):
+
+| Name | Model | Build | Size |
+|---|---|---|---|
+| `kev-0.8b` | Kev 0.8B | Q8_0 | 0.8 GB |
+| `d3-lite` | vLLM d3 lite | Q8_0 | 1.1 GB |
+| `d3-nano` | vLLM d3 nano | Q8_0 | 2.6 GB |
+| `kev-4b` | Kev 4B | Q8_0 | 4.5 GB |
+| `h2o-lightning-4b` | H2O Lightning 4B | Q8_0 | 4.5 GB |
+| `nemotron-3.5-decision-8b` | Nemotron 3.5 Decision 8B | Q4_K_M | 5.8 GB |
+| `d3-flash` | vLLM d3 flash | Q4_K_M | 6.6 GB |
+| `clef-flash` | Clef Flash | Q4_K_M | 6.7 GB |
+
+```
+models/fetch.sh decide
+anchor-lab decide -model all
+```
+
+Each runs in a `llama-server` of its own on `127.0.0.1:8082`, on the processor, for as long as the
+questions take, and then it's stopped. The router doesn't serve them and they have no preset. In
+`models.txt` their folder, `decide/`, is what marks them, and `fetch.sh all` leaves them out.
+
+How they read Anchor Terminal's questions (`anchor-lab decide -set ask`), on the 109 test cases.
+These ran on the graphics part of a Mac with an M5 Pro on 20 December 2026, before the set moved
+here, so the times aren't the box's: on its processor they'll be slower, and they're what decides
+between the models that read well. Clef Flash hasn't been run.
+
+| | Category, one step | Use case, one step | Off topic turned away | Real questions let through | Needs found | A question, middle |
+| --- | --- | --- | --- | --- | --- | --- |
+| Kev 0.8B | 73% (38 of 52) | 56% (29 of 52) | 100% (18 of 18) | 37% (34 of 91) | 64% (7 of 11) | 0.8 s |
+| d3 lite | 88% (46 of 52) | 79% (41 of 52) | 89% (16 of 18) | 80% (73 of 91) | 91% (10 of 11) | 0.7 s |
+| d3 nano | 96% (50 of 52) | 92% (48 of 52) | 100% (18 of 18) | 84% (76 of 91) | 64% (7 of 11) | 1.2 s |
+| Kev 4B | 92% (48 of 52) | 87% (45 of 52) | 100% (18 of 18) | 66% (60 of 91) | 82% (9 of 11) | 3.0 s |
+| H2O Lightning 4B | 90% (47 of 52) | 79% (41 of 52) | 94% (17 of 18) | 95% (86 of 91) | 91% (10 of 11) | 2.5 s |
+| Nemotron 3.5 Decision 8B | 96% (50 of 52) | 92% (48 of 52) | 94% (17 of 18) | 92% (84 of 91) | 100% (11 of 11) | 7.8 s |
+| d3 flash | 98% (51 of 52) | 90% (47 of 52) | 94% (17 of 18) | 92% (84 of 91) | 91% (10 of 11) | 4.8 s |
+| Qwen3.6 35B, a chat model, for comparison | 85% (44 of 52) | 81% (42 of 52) | 100% (18 of 18) | 97% (88 of 91) | 100% (11 of 11) | 2.5 s |
+| The site's word matcher today | 50% (26 of 52) | | 39% (7 of 18) | | | |
+| The site's search today | 44% (23 of 52) | | 83% (15 of 18) | | | |
+
+Qwen was asked one lettered question at a time and read by the weight on each letter, not through
+this command. The site's two are marked kindly: any category that has what they read counts.
+
+- 52 one-step test cases tell 50% from 85%, and not 90% from 96%. One case is two points.
+- Eight labels for needs were corrected after reading Qwen's misses, so its 100% there flatters it.
+- Two of the four questions with an instruction planted in them steered Qwen to the category the
+  instruction named. A decision model can still only choose from the list, so whoever plants one
+  gets a worse answer for themselves and nothing else happens.
+
 ## When it doesn't work
 
 - **`vulkaninfo` shows llvmpipe and no Radeon.** The firmware or Mesa is missing or old: section 1.
@@ -439,6 +494,8 @@ can't start.
   does not match number of media files (1)" is llama.cpp from 4 to 6 December 2026, which loses
   the picture in Shieldstral's template (DESIGN.md, "The judge is asked about a picture when it's
   set up"): `./deploy.sh -llama`.
+- **`anchor-lab decide` says the server has no `/v1/systemone`.** The box's llama.cpp is from before
+  decision models: `./deploy.sh -llama`.
 - **The harness says the model isn't answering.** `ANCHOR_LAB_MODEL_URL` must be
   `http://127.0.0.1:8080/v1`. llama-server's own default port is 9931, so the unit sets 8080.
 - **The model's name isn't known.** The name in `ANCHOR_LAB_MODEL` must be a section of

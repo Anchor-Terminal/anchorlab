@@ -1296,6 +1296,48 @@ small, they use the standard library only, and they treat everything above as da
   tool already counted as answering is the only one called again. Rejected: pooling calls across
   runs on the site, which would put a month-old latency beside today's.
 
+- **Decision models are tried beside the lab, on the processor (20 December 2026).** A model that
+  picks from options and writes nothing can do small jobs a chat model is slow at and can be talked
+  out of. Which one is good enough is a question for known answers, like the bench.
+  `anchor-lab decide` loads each in a `llama-server` of its own on the processor, asks, and stops it.
+  - *Not through the router.* It keeps one model loaded, so every one of these would throw out the
+    model a test is using. On the processor is also where one would run for good, next to the judge,
+    so the times it measures are the ones that count.
+  - *A set is data, not Go.* The bench's private set is Go, because a case there is a server that
+    behaves badly. A case here is a sentence and the right option, so it's data, and trying a new
+    set needs no build: `-set` takes a file.
+  - *Anchor Terminal's set is public and built in* (`decide/ask.json`, 21 December 2026). Quynh: "the
+    evals for the decision model can actually live inside anchorlab public repo that's not a
+    problem". It had been kept in the site's private repository for the bench's reason, that a
+    public set of answers is one a model can be tuned to. That reason holds for the bench, where a
+    server's maker could learn how to pass. Here we choose between models other people trained and
+    tune none of them, so a public set can't flatter a model of ours, and the set is better where
+    the command that runs it is: the box runs it with no file to copy over, and anyone can see how
+    the choice was made. If a publisher trains on it, real questions replace it.
+  - *The admin page sees the decision models* (21 December 2026). Quynh asked to see the test on
+    the admin page. Each model's reading of the ask set is kept as a card,
+    `/var/lib/anchor-lab/decide/ask/<model>.json` (`decide.WriteCard`), and `anchor-lab stats` sends
+    the cards in a new field of its answer, `decide`. The field is new and means nothing that was
+    there before, so the format stays `anchor-lab-stats/1`: a site that doesn't know it ignores it.
+    A card is numbers and names from fixed lists (the set, a model in models.txt, Reading's
+    measures), like everything else that leaves the box, and the stats service checks each again.
+    The answers themselves stay in `private/`. The folder is the `anchorlab` group's, made by
+    install.sh, because the command runs as a person and the stats service as a user of its own,
+    and the stats service can't read anyone's home. A set of someone's own isn't sent: its name
+    isn't a word from a fixed list.
+  - *The site's measures are scored here* (`decide/reading.go`), as Go, so the repository stays
+    standard library only. They were a Python script in the site's repository, and the Go gives the
+    same counts and lines as it did on every saved run, checked before the script was taken out.
+    A labelled set is read whole: a case with a label it can't score against the questions offered
+    (a category that isn't one, a need nothing asks about) stops it before a model is loaded.
+  - *The questions are sent as they're written,* byte order and all: these models can answer
+    differently when the options come in another order, and an order the program picked would change
+    the score.
+  - *All the weights are kept,* not only the option that came first, so a line such as "refuse over
+    0.8" can be set afterwards without asking again. They stay on the box, in `private/`.
+  - *Rejected:* a request in the inbox, as the bench has. That's there because a bench needs the lab's
+    own model server to itself, and this doesn't touch it.
+
 ## How it gets to the site
 
 Three steps. The first is built. The other two are designed here and built after a first
@@ -1557,6 +1599,14 @@ real run, because the page should be shaped by what the results look like.
   its shape, one long in shape offered empty). Not run on the box or with a real model.
 
 ## Open
+
+- **The ask set's labels haven't been read by a person.** One person's assistant wrote the questions
+  and the labels in one sitting, on 20 December 2026. Quynh or Vlad reads them, and real questions
+  replace some once people ask any. Its categories are the site's from that day too.
+
+- **The decision models on the box.** `anchor-lab decide` is tested against a stand-in for llama.cpp's
+  server. It hasn't loaded a real model on the box, so how long one takes on its processor isn't
+  known, nor whether the box's llama.cpp has `/v1/systemone`.
 
 - **What grading the saved runs again under version 3 changes.** `eval.Rescore3` is tested on
   made-up journals. On the box, `anchor-lab eval -rescore` says what each model loses before the

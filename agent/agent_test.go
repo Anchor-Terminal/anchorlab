@@ -226,6 +226,25 @@ func TestTallyKeyed(t *testing.T) {
 	}
 }
 
+// A call that failed is timed with the rest and not with the calls that worked, which are what the
+// site scores speed on: an error can be quicker than an answer.
+func TestTallyTimesWhatWorked(t *testing.T) {
+	tools := []gateway.Tool{{Name: "search"}, {Name: "lookup"}}
+	r := journal.Result{Status: "ok"}
+	tally(&r, tools, []gateway.Call{
+		{Tool: "search", Status: "tool_error", Ms: 40}, {Tool: "search", Status: "rpc_error", Ms: 50}, {Tool: "lookup", Status: "http_error", Ms: 60},
+		{Tool: "search", Status: "ok", Ms: 900}, {Tool: "lookup", Status: "ok", Ms: 1400},
+	})
+	if r.P50Ms != 60 || r.P95Ms != 1400 || r.OKP50Ms != 900 || r.OKP95Ms != 1400 {
+		t.Errorf("every call %d/%d, the ones that worked %d/%d", r.P50Ms, r.P95Ms, r.OKP50Ms, r.OKP95Ms)
+	}
+	r = journal.Result{Status: "ok"}
+	tally(&r, tools, []gateway.Call{{Tool: "search", Status: "tool_error", Ms: 40}})
+	if r.P50Ms != 40 || r.OKP50Ms != 0 || r.OKP95Ms != 0 {
+		t.Errorf("nothing worked: %+v", r)
+	}
+}
+
 // down is a model whose server is down.
 type down struct{}
 

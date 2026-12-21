@@ -744,9 +744,12 @@ numbers and some fields left out:
 
 ```
 {"v":"anchor-lab-result/1","run":"20261117T021400-anchor-terminal","slug":"anchor-terminal","task":"explore","model":"gpt-oss-120b",
- "status":"ok","tools":7,"outcome":"partial","calls":11,"errors":3,"p50Ms":240,"p95Ms":900,"toolsTried":6,"toolsOk":5,
+ "status":"ok","tools":7,"outcome":"partial","calls":11,"errors":3,"p50Ms":240,"p95Ms":900,"okP50Ms":310,"okP95Ms":900,"toolsTried":6,"toolsOk":5,
  "turns":4,"builds":4,"buildFails":1,"perTool":[{"name":"search_tools","calls":2,"ok":1,"errors":1,"firstOk":2,"medianMs":210}]}
 ```
+
+`p50Ms` and `p95Ms` are over every call the server was sent. `okP50Ms` and `okP95Ms` are over the
+ones that answered without an error, and they're what the site scores speed on.
 
 ## Never
 

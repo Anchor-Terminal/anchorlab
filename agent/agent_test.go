@@ -111,8 +111,9 @@ func TestExploreEndToEnd(t *testing.T) {
 	if c.Task != "connect" || c.Status != "ok" || c.Tools != 4 || c.ToolsRefused != 1 || c.Protocol != "2025-06-18" || c.SchemaBytes == 0 {
 		t.Errorf("connect: %+v", c)
 	}
-	// four calls the model made, and one more to time: echo again, with what worked (timeMore)
-	if e.Task != "explore" || e.Outcome != "success" || e.Calls != 5 || e.Errors != 1 || e.ToolsTried != 3 || e.ToolsOK != 3 || e.ToolsRefused != 1 || e.Turns != 2 || e.Builds != 2 || e.BuildFails != 0 || e.Model != "scripted" {
+	// four calls the model made, one of them an error, and two more to time, so five worked: echo and
+	// lookup again, with what worked (timeMore)
+	if e.Task != "explore" || e.Outcome != "success" || e.Calls != 6 || e.Errors != 1 || e.ToolsTried != 3 || e.ToolsOK != 3 || e.ToolsRefused != 1 || e.Turns != 2 || e.Builds != 2 || e.BuildFails != 0 || e.Model != "scripted" {
 		t.Errorf("explore: %+v", e)
 	}
 	// the cost: two replies of 100 prompt and 50 output tokens each (the scripted model's), and the
@@ -124,7 +125,7 @@ func TestExploreEndToEnd(t *testing.T) {
 	for _, p := range e.PerTool {
 		per[p.Name] = p
 	}
-	if p := per["lookup"]; p.Calls != 2 || p.OK != 1 || p.FirstOK != 2 {
+	if p := per["lookup"]; p.Calls != 3 || p.OK != 2 || p.FirstOK != 2 {
 		t.Errorf("lookup: %+v", p)
 	}
 	// the call the lab held back was never the server's to answer: one call, right the first time
@@ -154,7 +155,7 @@ func TestExploreEndToEnd(t *testing.T) {
 		json.Unmarshal([]byte(line), &ev)
 		events = append(events, strings.TrimSpace(ev.Ev+" "+ev.Tool+" "+ev.Status))
 	}
-	want := "run.start|connect.ok|model.turn|call echo ok|call lookup tool_error|call count unfit|call delete_all refused|program|model.turn|call lookup ok|call count ok|program|call echo ok|explore.timed|run.end"
+	want := "run.start|connect.ok|model.turn|call echo ok|call lookup tool_error|call count unfit|call delete_all refused|program|model.turn|call lookup ok|call count ok|program|call echo ok|call lookup ok|explore.timed|run.end"
 	if got := strings.Join(events, "|"); got != want {
 		t.Errorf("events:\n got %s\nwant %s", got, want)
 	}

@@ -71,21 +71,22 @@ func TestExploreAnAPI(t *testing.T) {
 	if c.Task != "connect" || c.Status != "ok" || c.Tools != 3 || c.ToolsRefused != 1 || c.Protocol != "openapi/3.0.3" {
 		t.Errorf("connect: %+v", c)
 	}
-	if e.Task != "explore" || e.Outcome != "success" || e.ToolsTried != 2 || e.ToolsOK != 2 || e.ToolsRefused != 1 || e.Calls != 5 || e.Errors != 1 || e.Turns != 2 {
+	if e.Task != "explore" || e.Outcome != "success" || e.ToolsTried != 2 || e.ToolsOK != 2 || e.ToolsRefused != 1 || e.Calls != 6 || e.Errors != 1 || e.Turns != 2 {
 		t.Errorf("explore: %+v", e)
 	}
 	per := map[string]journal.ToolResult{}
 	for _, p := range e.PerTool {
 		per[p.Name] = p
 	}
-	// the model's three calls, then two more to time, each operation that worked once more (timeMore)
+	// the model's three calls, one of them an error, then three more to time, so five worked: each
+	// operation that worked in turn (timeMore)
 	if p := per["getPet"]; p.Calls != 3 || p.OK != 2 || p.FirstOK != 2 {
 		t.Errorf("getPet: %+v", p)
 	}
 	if p := per["createPet"]; !p.Refused || p.Calls != 0 || p.Refusals != 1 {
 		t.Errorf("createPet: %+v", p)
 	}
-	if strings.Join(sent, " ") != "/pets /pets/rex /pets /pets/rex" {
+	if strings.Join(sent, " ") != "/pets /pets/rex /pets /pets/rex /pets" {
 		t.Errorf("what the API was sent: %v", sent)
 	}
 	// the model was shown the operations, then what its program printed, the lab's reason included

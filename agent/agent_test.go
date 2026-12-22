@@ -282,7 +282,8 @@ func TestExploreWithheldWhenTheModelIsDown(t *testing.T) {
 	}
 	lim := gateway.DefaultLimits
 	lim.MinInterval = 0
-	o := Options{Journal: j, Brain: down{}, Model: "m", Limits: lim, Version: "test", MaxTurns: 4, Attempts: 3, UserAgent: "anchor-lab/test"}
+	o := Options{Journal: j, Brain: down{}, Model: "m", Limits: lim, Version: "test", MaxTurns: 4, Attempts: 3, UserAgent: "anchor-lab/test",
+		ModelWaits: []time.Duration{time.Millisecond, time.Millisecond}} // the real ones are two and a half minutes
 	out := Run(context.Background(), o, targets.Target{Slug: "fake", URL: srv.URL})
 	if len(out) != 2 || out[0].Task != "connect" || out[1].Withheld != "model" {
 		t.Fatalf("results: %+v", out)

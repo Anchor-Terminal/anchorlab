@@ -102,13 +102,24 @@ git clone https://github.com/Anchor-Terminal/anchorlab && cd anchorlab   # the f
 ./deploy.sh                                                               # every time
 ```
 
-It asks for your password once, for sudo, and then runs to the end with nothing to answer: it
-pulls, builds and runs the short tests, downloads the model the lab uses and the judge's if any of
+It pulls, then compares what the lab is made of with the last deploy that worked. When only notes or
+tests changed, or nothing did, it installs nothing and the lab works on through it. When only the
+model server's installer or units changed, that's all it installs. Otherwise it asks for your password once, for sudo, and
+then runs to the end with nothing to answer: it builds and runs the short tests, downloads the model the lab uses and the judge's if any of
 their files is missing, pauses the lab, installs the model server's presets and the lab (`models/install.sh`,
 `install.sh`, the only two things it runs as root), takes a fresh list of servers to test from
 Anchor Terminal, and lifts the pause. The lab then carries on where it was: an evaluation from its
 checkpoint, a retest with the servers it hadn't reached, a bench from its start. llama-server is
 restarted only when its presets or its unit changed, so its model stays loaded otherwise.
+
+Each step says how long it usually takes and, on a terminal, how long it's been going.
+
+| | |
+| --- | --- |
+| `./deploy.sh -plan` | what a deploy of the files here would do, doing nothing |
+| `./deploy.sh -full` | everything, whatever changed |
+| `./deploy.sh -log` | the last ten deploys, with the commits each brought |
+| `./deploy.sh -times` | how long each step usually takes |
 
 A pull, a build or an install that fails stops it there, and up to the installs the running lab
 hasn't been touched. A model that doesn't download, or a list that doesn't come, is said and

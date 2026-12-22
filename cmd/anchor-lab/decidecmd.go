@@ -58,7 +58,7 @@ func decideCmd(args []string) error {
 	threads := fs.Int("t", 8, "processor threads for the model")
 	port := fs.Int("port", 8082, "the port on this machine for the model's server")
 	base := fs.String("url", "", "ask a server that's running on this machine already, with the one -model in it")
-	state := fs.String("state", "/var/lib/anchor-lab", "the lab's state: a labelled set's scores are copied to <state>/decide/<set>/<model>.json, for the admin page")
+	state := fs.String("state", defaultState, "the lab's state: a labelled set's scores are copied to <state>/decide/<set>/<model>.json, for the admin page")
 	here := fs.Bool("here", false, "run it in this terminal, on the processor, instead of asking the lab: the way to try the sample or a set of your own")
 	fs.Parse(args)
 	b := decide.Sample

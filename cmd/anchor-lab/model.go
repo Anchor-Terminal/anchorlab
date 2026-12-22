@@ -30,7 +30,7 @@ import (
 func modelCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("model", flag.ExitOnError)
 	env := fs.String("env", "/etc/anchor-lab/env", "the lab's settings, for the model server's address and the model it starts with")
-	state := fs.String("state", "/var/lib/anchor-lab", "the lab's state, whose inbox holds the model in use")
+	state := fs.String("state", defaultState, "the lab's state, whose inbox holds the model in use")
 	load := fs.Bool("load", true, "ask the model server to load the new model now, so the first test doesn't wait for it")
 	force := fs.Bool("force", false, "switch to a name the model server doesn't list")
 	fs.Parse(args)

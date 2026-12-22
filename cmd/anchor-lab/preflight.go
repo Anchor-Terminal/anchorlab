@@ -255,7 +255,7 @@ func serverLine(p brain.Props, model string, temperatureSet bool) (line string, 
 // stopped. A model is optional: without one, only the box is checked.
 func preflightCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("preflight", flag.ExitOnError)
-	state := fs.String("state", "/var/lib/anchor-lab", "the lab's state")
+	state := fs.String("state", defaultState, "the lab's state")
 	sock := fs.String("cell", "/run/anchor-lab/cell.sock", "the socket systemd starts a cell on")
 	unsafeCells := fs.Bool("unsafe-cells", false, "run programs as plain children, with no sandbox: never on the lab box")
 	modelURL := fs.String("model-url", "http://127.0.0.1:8080/v1", "the model's OpenAI-compatible address, on this machine")

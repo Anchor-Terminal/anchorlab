@@ -17,7 +17,7 @@ import (
 // prints numbers and words from a fixed list and nothing a model wrote, so it's safe to paste.
 func whyCmd(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("why", flag.ExitOnError)
-	state := fs.String("state", "/var/lib/anchor-lab", "where the lab keeps its state")
+	state := fs.String("state", defaultState, "where the lab keeps its state")
 	model := fs.String("model", "", "the model, as its server knows it")
 	fs.Parse(args)
 	if *model == "" {

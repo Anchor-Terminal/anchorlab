@@ -21,7 +21,7 @@ import (
 func retestCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("retest", flag.ExitOnError)
 	env := fs.String("env", "/etc/anchor-lab/env", "the lab's settings, for the model it starts with")
-	state := fs.String("state", "/var/lib/anchor-lab", "the lab's state: its results and its inbox")
+	state := fs.String("state", defaultState, "the lab's state: its results and its inbox")
 	model := fs.String("model", "", "the model to test with (default: the one the lab uses)")
 	failed := fs.Bool("failed", false, "add every server whose latest explore with the lab's model failed or partly failed")
 	all := fs.Bool("all", false, "a full test: every server on the list, whenever it was last tested")

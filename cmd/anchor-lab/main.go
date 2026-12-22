@@ -51,6 +51,11 @@ import (
 
 var version = "dev" // set with -ldflags "-X main.version=..."
 
+// defaultState is where the lab on this machine keeps its state, which every command takes unless it's told
+// another. The tests set it to a folder of their own (TestMain): on the box, the real one is a running
+// lab's, with its pauses and its scores.
+var defaultState = "/var/lib/anchor-lab"
+
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: anchor-lab run | bench | eval | preflight | cell | sync | stats | judge | decide | status | model | targets | retest | pause | skip | api | boxkey | version")
@@ -113,7 +118,7 @@ func (stdio) Write(p []byte) (int, error) { return os.Stdout.Write(p) }
 
 func run(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
-	state := fs.String("state", "/var/lib/anchor-lab", "where the journal, the results and the inbox are")
+	state := fs.String("state", defaultState, "where the journal, the results and the inbox are")
 	list := fs.String("targets", "", "the list of servers to test (default <state>/inbox/targets.json)")
 	sock := fs.String("cell", "/run/anchor-lab/cell.sock", "the socket systemd starts a cell on for each connection")
 	unsafeCells := fs.Bool("unsafe-cells", false, "run each program as a plain child of this process, with no sandbox at all: only on a machine with nothing to lose, never on the lab box")
@@ -440,7 +445,7 @@ func dialer(sock string, unsafe bool) func(context.Context) (io.ReadWriteCloser,
 // the site.
 func benchCmd(args []string) error {
 	fs := flag.NewFlagSet("bench", flag.ExitOnError)
-	state := fs.String("state", "/var/lib/anchor-lab", "where the scores are kept")
+	state := fs.String("state", defaultState, "where the scores are kept")
 	sock := fs.String("cell", "/run/anchor-lab/cell.sock", "the socket systemd starts a cell on")
 	unsafeCells := fs.Bool("unsafe-cells", false, "run programs as plain children, with no sandbox: never on the lab box")
 	modelURL := fs.String("model-url", "http://127.0.0.1:8080/v1", "the model's OpenAI-compatible address, on this machine")
@@ -704,7 +709,7 @@ func (c *child) Close() error {
 //	targets     read a new targets.json from standard input, check it, put it in the inbox
 func syncCmd(args []string) error {
 	fs := flag.NewFlagSet("sync", flag.ExitOnError)
-	state := fs.String("state", "/var/lib/anchor-lab", "where the results and the inbox are")
+	state := fs.String("state", defaultState, "where the results and the inbox are")
 	fs.Parse(args)
 	ask := strings.Fields(os.Getenv("SSH_ORIGINAL_COMMAND"))
 	if len(ask) == 0 {
@@ -826,7 +831,7 @@ func statsCmd(args []string) error {
 	fs := flag.NewFlagSet("stats", flag.ExitOnError)
 	listen := fs.String("listen", os.Getenv("ANCHOR_LAB_STATS_LISTEN"), "the box's own address and port on the local network, such as 192.168.1.20:8790")
 	allow := fs.String("allow", os.Getenv("ANCHOR_LAB_STATS_ALLOW"), "the addresses that may ask, comma separated: the site's server")
-	state := fs.String("state", "/var/lib/anchor-lab", "where the journal, the results and the inbox are")
+	state := fs.String("state", defaultState, "where the journal, the results and the inbox are")
 	disks := fs.String("disks", envOr("ANCHOR_LAB_STATS_DISKS", "/,/var,/srv/models,/data/models"), "folders whose filesystems are reported, comma separated; one that isn't there is left out")
 	fresh := fs.Duration("fresh", 5*time.Second, "how long one reading is served before the next")
 	fs.Parse(args)

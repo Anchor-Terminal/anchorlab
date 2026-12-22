@@ -30,7 +30,7 @@ import (
 func statusCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
 	from := fs.String("from", os.Getenv("ANCHOR_LAB_STATS_URL"), "the box's stats, http://<box>:<port>; empty reads the state on this machine")
-	state := fs.String("state", "/var/lib/anchor-lab", "the lab's state, when reading it on this machine")
+	state := fs.String("state", defaultState, "the lab's state, when reading it on this machine")
 	env := fs.String("env", "/etc/anchor-lab/env", "the lab's settings, for the model's name and address, when reading on this machine")
 	disks := fs.String("disks", "/,/var,/srv/models,/data/models", "folders whose filesystems are reported, when reading on this machine")
 	asJSON := fs.Bool("json", false, "print the stats as JSON")

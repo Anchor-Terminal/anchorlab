@@ -77,7 +77,7 @@ func hold(ctx context.Context, j *journal.Journal, state string) {
 // anyone in the anchorlab group may: no sudo, and the harness acts on it itself.
 func pauseCmd(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("pause", flag.ExitOnError)
-	state := fs.String("state", "/var/lib/anchor-lab", "where the inbox is")
+	state := fs.String("state", defaultState, "where the inbox is")
 	d := fs.Duration("for", 8*time.Hour, "how long, up to 24h")
 	off := fs.Bool("off", false, "end the pause now")
 	unless := fs.Bool("unless-paused", false, "for deploy.sh: leave a pause that holds already as it is, and print `kept` or `set` and when the pause ends")

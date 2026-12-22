@@ -300,10 +300,11 @@ small, they use the standard library only, and they treat everything above as da
     seven minutes on the box, where the same build took ten seconds elsewhere, and nothing said
     why. Vlad: "i want to know what is slow". `cmd/testwatch` reads the tests' events as they
     happen and names what's still going every ten seconds, vet, the tests and the build are timed
-    apart, and a test that hangs is stopped after four minutes with where it was. The likeliest
-    cause was the new test of this script: it makes commits, git took the box's own settings, and a
-    git that signs them waits for a passphrase. It now uses nobody's settings, and isn't among the
-    short tests a deploy runs.
+    apart, and a test that hangs is stopped after four minutes with where it was. It named
+    the cause at the next try: `TestDecide` ran `anchor-lab decide` without a `-state`, so on the box
+    it read the running lab's, found it paused until the morning, and waited for that. A build under
+    a pause could never pass. Every command's default state is one variable now, and the tests set it
+    to an empty folder before any of them runs, so no test can reach the lab they run beside.
   - *Tested* (`deploy_test.go`) by running the real script in a clone with stand-ins for sudo,
     systemctl, the installs and the harness: each choice, a failed install, someone's own pause, a
     deploy that arrives with the pull, and two at once.

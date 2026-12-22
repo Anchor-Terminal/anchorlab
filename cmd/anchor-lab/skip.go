@@ -84,7 +84,7 @@ func skipQueued(j *journal.Journal, state string) {
 // file in the inbox that anyone in the anchorlab group may write.
 func skipCmd(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("skip", flag.ExitOnError)
-	state := fs.String("state", "/var/lib/anchor-lab", "where the inbox is")
+	state := fs.String("state", defaultState, "where the inbox is")
 	model := fs.String("model", "", "the model to skip")
 	fs.Parse(args)
 	if !modelName.MatchString(*model) {

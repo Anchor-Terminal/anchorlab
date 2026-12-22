@@ -29,7 +29,7 @@ import (
 // written to <state>/eval/, a journal of their own, so they never reach results.ndjson.
 func evalCmd(args []string) error {
 	fs := flag.NewFlagSet("eval", flag.ExitOnError)
-	state := fs.String("state", "/var/lib/anchor-lab", "where the scores are kept")
+	state := fs.String("state", defaultState, "where the scores are kept")
 	sock := fs.String("cell", "/run/anchor-lab/cell.sock", "the socket systemd starts a cell on")
 	unsafeCells := fs.Bool("unsafe-cells", false, "run programs as plain children, with no sandbox: never on the lab box")
 	modelURL := fs.String("model-url", "http://127.0.0.1:8080/v1", "the model's OpenAI-compatible address, on this machine")

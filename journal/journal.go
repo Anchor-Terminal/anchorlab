@@ -692,6 +692,25 @@ func Resume(state string) error {
 	return nil
 }
 
+// PauseUnlessPaused is Pause for a deploy: a pause that holds already is somebody's own, so it
+// stays as it is. It says when the pause that now holds ends, and whether this call set it.
+func PauseUnlessPaused(state string, until time.Time) (holds time.Time, set bool, err error) {
+	if was, ok := PausedUntil(state, time.Now()); ok {
+		return was, false, nil
+	}
+	until = until.UTC().Truncate(time.Second) // as the file has it, for ResumeOnly
+	return until, true, Pause(state, until)
+}
+
+// ResumeOnly ends the pause that ends at until, and no other: one somebody set since stays. It says
+// when that one ends, zero when nothing holds any more.
+func ResumeOnly(state string, until time.Time) (still time.Time, err error) {
+	if now, ok := PausedUntil(state, time.Now()); ok && !now.Equal(until) {
+		return now, nil
+	}
+	return time.Time{}, Resume(state)
+}
+
 // PausedUntil is when the pause in the inbox ends, if one holds now. A time past, one further off
 // than a pause may ask for, or a file that isn't a time is no pause: the lab works.
 func PausedUntil(state string, now time.Time) (time.Time, bool) {

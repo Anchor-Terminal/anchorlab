@@ -269,7 +269,14 @@ small, they use the standard library only, and they treat everything above as da
   it. A `deploy.sh` changed by the pull hands over to the new one. llama.cpp is rebuilt only with
   `-llama`: a new llama.cpp can change what a model does, so updating it is a decision and not a
   side effect. Tested as an ordinary user with a stand-in for sudo, systemctl and the harness, not
-  yet on the box. The first `-llama` on the box, on 24 November 2026 for Inkling 2 Mini, stopped
+  yet on the box.
+  Somebody's own pause is kept whenever it was set. Vlad, 21 December 2026: "can we make sure a
+  deployt of the harness whne we have it pasued keeps it pasued?" One set before the deploy was
+  kept, but by reading `status` and then writing: a status that couldn't be read counted as no
+  pause, so the deploy wrote its own half hour over a night's and lifted it. And one set during the
+  deploy was lifted with the deploy's own. Now `anchor-lab pause -unless-paused` does the first in
+  one step, and `pause -off -only <time>` ends the deploy's own pause and no other.
+  The first `-llama` on the box, on 24 November 2026 for Inkling 2 Mini, stopped
   at "LLAMA_CPP in private/settings.env names no llama.cpp checkout": the setting was new and the
   box's settings didn't have it. So an empty `LLAMA_CPP` is looked for (a clone of llama.cpp up to
   three folders down from home, beside the anchorlab clone, or in `/opt`, `/srv`,

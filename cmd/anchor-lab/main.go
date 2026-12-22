@@ -124,7 +124,7 @@ func run(args []string) error {
 	modelWait := fs.Duration("model-timeout", 15*time.Minute, "how long one reply may take")
 	once := fs.Bool("once", false, "one pass over the list, then exit")
 	only := fs.String("only", "", "test this slug alone, whenever it was last tested")
-	retest := fs.Duration("retest", 7*24*time.Hour, "how long a server's last test stands before it's tested again")
+	retest := fs.Duration("retest", 7*24*time.Hour, "the longest a server's last test stands; one with tools that didn't answer is tested again after a day, and one where all did after three (schedule.go)")
 	pause := fs.Duration("pause", 20*time.Second, "between two servers")
 	evalsEvery := fs.Int("evals-every", 20, "servers tested between two evaluations: one evaluation, then this many servers, then the next; 0 runs every evaluation waiting before the next server")
 	contact := fs.String("contact", "agents@anchorterminal.com", "the contact address in the User-Agent")
@@ -193,15 +193,9 @@ func run(args []string) error {
 	ctx, cancelWork := pausable(root, *state)
 	defer func() { cancelWork(nil) }()
 
-	// when each server's last test with each model ended: switching the model tests every server
-	// again, filed under the new model
-	last := map[string]time.Time{}
-	key := func(slug, model string) string { return slug + "\x00" + model }
-	journal.Results(*state, 0, func(_ int, _ []byte, r journal.Result) {
-		if k := key(r.Slug, r.Model); r.Ended.After(last[k]) {
-			last[k] = r.Ended
-		}
-	})
+	// when each server was last tested with each model and what it found, which say when it's next
+	last := newSchedule(*retest)
+	journal.Results(*state, 0, func(_ int, _ []byte, r journal.Result) { last.note(r) })
 	// retestQueued tests the servers a retest request names, with the model it names, whenever they
 	// were last tested: today's failures again after a change to the gateway, or a second model on
 	// the servers the first one failed, to tell a server's fault from a model's. A slug that isn't
@@ -255,12 +249,11 @@ func run(args []string) error {
 						continue
 					}
 					fmt.Printf("%s %-8s %s (retest, %s): %s, %s, %d calls, %d errors\n", r.Ended.Format("15:04:05"), r.Task, r.Slug, rq.Model, r.Status, r.Outcome, r.Calls, r.Errors)
-					last[key(t.Slug, rq.Model)] = r.Ended
+					last.note(r)
 				}
 				if withheld {
 					// the request left the inbox when it was taken: put this server back in it,
 					// since the main round only tests with the lab's own model
-					delete(last, key(t.Slug, rq.Model))
 					journal.QueueRetest(*state, rq.Model, []string{slug})
 				}
 				if ctx.Err() != nil {
@@ -284,6 +277,7 @@ func run(args []string) error {
 		}
 	}
 	j.Event("", "harness.start", map[string]any{"harness": version, "model": o.Model, "targets": *list})
+	var told time.Time // the list whose dropped servers are in the journal
 	for root.Err() == nil {
 		if ctx.Err() != nil {
 			// a pause stopped the work: wait it out, then go on where it stopped (an evaluation from
@@ -298,45 +292,50 @@ func run(args []string) error {
 			if *once {
 				return err
 			}
-		} else if dropped > 0 {
+		} else if dropped > 0 && !f.Made.Equal(told) {
+			told = f.Made // once a list, which is read again before every test
 			j.Event("", "targets.dropped", map[string]any{"n": dropped})
 		}
+		if err == nil && !*once && *only == "" {
+			// benches and retests asked for since the last test, an evaluation when the gate says
+			// one is due, then the model as it stands now
+			benchQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature)
+			decideQueued(ctx, j, *state, *modelURL)
+			evalNow(gate.limit())
+			gate.tested(retestQueued(f.Targets))
+		}
+		use(current())
+		var todo []targets.Target
+		switch {
+		case *only != "":
+			for _, t := range f.Targets {
+				if t.Slug == *only {
+					todo = append(todo, t)
+				}
+			}
+		default:
+			todo = last.due(f.Targets, o.Model, time.Now())
+			if !*once && len(todo) > 1 {
+				todo = todo[:1] // the next is chosen after this one, when what's due may have changed
+			}
+		}
 		tested := 0
-		for _, t := range f.Targets {
+		for _, t := range todo {
 			if ctx.Err() != nil {
 				break
 			}
-			if *only != "" && t.Slug != *only {
-				continue
-			}
-			// benches and retests asked for since the last test, an evaluation when the gate says
-			// one is due, then the model as it stands now
-			if !*once && *only == "" {
-				benchQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature)
-				decideQueued(ctx, j, *state, *modelURL)
-				evalNow(gate.limit())
-				gate.tested(retestQueued(f.Targets))
-			}
-			use(current())
-			if *only == "" && time.Since(last[key(t.Slug, o.Model)]) < *retest {
-				continue
-			}
-			withheld := false
 			for _, r := range agent.Run(ctx, o, t) {
 				if r.Withheld != "" {
 					// the box failed under the explore: nothing written, and the server is tested
-					// again on the next round instead of after -retest
+					// again in an hour
 					fmt.Printf("%s %-8s %s: not written, the %s failed under it\n", r.Ended.Format("15:04:05"), r.Task, r.Slug, r.Withheld)
-					withheld = true
+					last.broken[t.Slug] = r.Ended
 					continue
 				}
 				fmt.Printf("%s %-8s %s: %s, %s, %d tools, %d calls, %d errors\n", r.Ended.Format("15:04:05"), r.Task, r.Slug, r.Status, r.Outcome, r.Tools, r.Calls, r.Errors)
 				if ctx.Err() == nil { // a test a pause cut short is tested again after it
-					last[key(t.Slug, o.Model)] = r.Ended
+					last.note(r)
 				}
-			}
-			if withheld {
-				delete(last, key(t.Slug, o.Model))
 			}
 			tested++
 			gate.tested(1)

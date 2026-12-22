@@ -11,11 +11,20 @@
 keep="${XDG_STATE_HOME:-$HOME/.local/state}/anchorlab"
 times="$keep/deploy-times.tsv"
 tty=0; [ -t 1 ] && tty=1
-step="" step_t=0 ticker="" t0=$(date +%s)
+step="" step_t=0 ticker="" t0=$(date +%s) done_steps=()
 
 wipe() { [ "$tty" = 0 ] || printf '\r\033[K'; } # the status line, when there's one
-note() { wipe; printf '   %s\n' "$*"; }
-die() { wipe; printf '\ndeploy: %s\n' "$*" >&2; exit 1; }
+
+# line prints a line with the date and the time before it, dimmed on a terminal: the machine's own
+# clock, the one journalctl shows, so a line here and one in the lab's log can be put side by side
+line() {
+    wipe
+    if [ "$tty" = 1 ]; then printf '\033[2m%(%F %T)T\033[0m  %s\n' -1 "$*"; else printf '%(%F %T)T  %s\n' -1 "$*"; fi
+}
+note() { line "   $*"; }
+# notes is note for each line of what's piped in
+notes() { local l; while IFS= read -r l || [ -n "$l" ]; do note "$l"; done; }
+die() { wipe; printf '\n%(%F %T)T  deploy: %s\n' -1 "$*" >&2; exit 1; }
 
 # dur 192 is 3m12s
 dur() { if [ "$1" -ge 60 ]; then printf '%dm%02ds' $(($1 / 60)) $(($1 % 60)); else printf '%ds' "$1"; fi; }
@@ -34,7 +43,8 @@ say() {
     step="$1" step_t=$(date +%s)
     local u; u="$(usual "$1")"
     wipe
-    if [ "$u" -ge 5 ]; then printf '\n== %s (usually %s)\n' "$1" "$(dur "$u")"; else printf '\n== %s\n' "$1"; fi
+    echo
+    if [ "$u" -ge 5 ]; then line "== $1, usually $(dur "$u")"; else line "== $1"; fi
 }
 
 # step_end done|failed writes down how long the step took
@@ -44,6 +54,7 @@ step_end() {
     mkdir -p "$keep"
     printf '%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$step" "$s" "$1" >> "$times"
     [ "$s" -lt 5 ] || note "took $(dur "$s")"
+    [ "$step" = "done" ] || done_steps+=("$(printf '%-34s %7s' "$step" "$(dur "$s")")$([ "$1" = "done" ] || echo "  $1")")
     step=""
 }
 
@@ -57,7 +68,7 @@ watched() {
         ( trap 'exit 0' TERM; while sleep 1; do printf '\r\033[K   … %s%s' "$(dur $(($(date +%s) - step_t)))" "$of"; done ) 9>&- &
         ticker=$!
     fi
-    "$@" 2>&1 | while IFS= read -r l || [ -n "$l" ]; do note "$l"; done || r=$?
+    "$@" 2>&1 | notes || r=$?
     quiet_ticker
     return "$r"
 }
@@ -92,6 +103,13 @@ parts() { awk '/^models\/install\.sh$|^systemd\/llama-/ { m = 1; next } NF { l =
 
 # few prints the first five of the names it reads on one line, and how many more there are
 few() { awk 'NR <= 5 { s = s (NR > 1 ? ", " : "") $0 } END { if (NR > 5) s = s " and " NR - 5 " more"; print s }'; }
+
+# report ends the deploy with each step and how long it took
+report() {
+    echo
+    line "== $1 in $(dur $(($(date +%s) - t0)))"
+    [ "${#done_steps[@]}" = 0 ] || printf '%s\n' "${done_steps[@]}" | notes
+}
 
 # log_deploy RESULT WHAT puts this deploy in the log, with the commits since the last that worked
 log_deploy() {

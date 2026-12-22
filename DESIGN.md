@@ -289,10 +289,13 @@ small, they use the standard library only, and they treat everything above as da
     under a pause, without building or restarting the lab.
   - *The clock.* Each step is timed, says how long it usually takes (the median of its last five),
     and on a terminal shows how long it's been going. `-times` lists them and `-log` the deploys.
+    Every line has the date and the time, and the deploy ends with what each step took. Vlad, the
+    same night: "i like the site beacuse it has timings and dates when things have starteed".
   - *One at a time,* by a lock the system lets go of however the deploy ends.
   - *The build* went from about 150 seconds to 10. All of that was one test, which sat through the
-    30 seconds and 2 minutes the harness gives a model's server to come back. `build.sh` says how
-    many packages passed and how many hadn't changed, in one line, where it printed one a package.
+    30 seconds and 2 minutes the harness gives a model's server to come back. `build.sh` gives
+    each package a line with its time and its number of tests, and what a package's tests printed
+    only when it failed.
   - *Tested* (`deploy_test.go`) by running the real script in a clone with stand-ins for sudo,
     systemctl, the installs and the harness: each choice, a failed install, someone's own pause, a
     deploy that arrives with the pull, and two at once.

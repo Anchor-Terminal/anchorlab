@@ -462,3 +462,55 @@ func TestOpenAPIBrokenBody(t *testing.T) {
 		t.Errorf("a broken answer: %+v, call %+v", r, last)
 	}
 }
+
+// A listing often gives GitHub's page about the file, and a description may have moved.
+func TestOpenAPIWhereItIs(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://github.com/a/b/blob/main/docs/openapi.yaml": "https://raw.githubusercontent.com/a/b/main/docs/openapi.yaml",
+		"https://github.com/a/b/tree/main/specs":             "https://github.com/a/b/tree/main/specs",
+		"https://github.com/a/b":                             "https://github.com/a/b",
+		"https://github.com/a/b/blob/main":                   "https://github.com/a/b/blob/main",
+		"https://example.com/a/b/blob/main/openapi.yaml":     "https://example.com/a/b/blob/main/openapi.yaml",
+	} {
+		if got := rawFile(in); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+	defer AllowLoopbackForTests()()
+	var got []string
+	srv := petsAPI(t, &got)
+	defer srv.Close()
+	hops := 0
+	moved := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hops++
+		switch r.URL.Path {
+		case "/once":
+			http.Redirect(w, r, "/named.json", http.StatusMovedPermanently)
+		case "/named.json":
+			w.Write([]byte(strings.Replace(petsSpec, `"url": "/v1"`, `"url": "`+srv.URL+`/v1"`, 1)))
+		case "/unnamed":
+			http.Redirect(w, r, srv.URL+"/openapi.json", http.StatusMovedPermanently)
+		case "/inside":
+			http.Redirect(w, r, "ftp://example.com/openapi.json", http.StatusFound)
+		default:
+			http.Redirect(w, r, "/round", http.StatusFound)
+		}
+	}))
+	defer moved.Close()
+	ctx := context.Background()
+	s, tools, err := OpenAPI(ctx, moved.URL+"/once", "", "t", DefaultLimits)
+	if err != nil || len(tools) == 0 || s.URL != srv.URL+"/v1" {
+		t.Errorf("a description that moved: %v, %d tools", err, len(tools))
+	}
+	var es *ErrStatus
+	if _, _, err := OpenAPI(ctx, moved.URL+"/unnamed", "", "t", DefaultLimits); !errors.As(err, &es) || es.Status != "error" || !strings.Contains(es.Detail, "where the API is") {
+		t.Errorf("one that moved and doesn't say where its API is: %v", err)
+	}
+	if _, _, err := OpenAPI(ctx, moved.URL+"/inside", "", "t", DefaultLimits); !errors.As(err, &es) || es.Status != "refused" {
+		t.Errorf("moved somewhere the lab doesn't call: %v", err)
+	}
+	hops = 0
+	if _, _, err := OpenAPI(ctx, moved.URL+"/round", "", "t", DefaultLimits); !errors.As(err, &es) || es.Status != "error" || hops != maxSpecHops+1 {
+		t.Errorf("round and round: %v after %d", err, hops)
+	}
+}

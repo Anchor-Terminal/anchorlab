@@ -34,6 +34,10 @@ type Target struct {
 	// go, and may be empty to take the document's own server address. Optional: a list without
 	// it is all MCP servers, as every list was before.
 	OpenAPI string `json:"openapi,omitempty"`
+	// Index says the server is from the site's index and not a reviewed listing, so no score waits
+	// on its tests and it's tested less often. Optional: a list without it tests every server as a
+	// reviewed one.
+	Index bool `json:"index,omitempty"`
 }
 
 // File is targets.json.
@@ -188,7 +192,7 @@ func FromIndex(r io.Reader, now time.Time) (File, error) {
 		if len(name) > 120 {
 			name = name[:120]
 		}
-		t := Target{Slug: l.Slug, Name: name, URL: url}
+		t := Target{Slug: l.Slug, Name: name, URL: url, Index: true}
 		if companyOK.MatchString(l.Vendor) {
 			t.Company = l.Vendor
 		}

@@ -907,7 +907,37 @@ small, they use the standard library only, and they treat everything above as da
   evaluations queued in one loop on 18 November 2026 got the same time and ran in name order. A
   model asked for again while it waits keeps its place. Vlad: "yeah do a small pr we'll do it after
   the evals finish".
-- **A server is retested per model.** The seven days a test stands are counted per server and
+- **A server is tested again by what its last test found (22 December 2026).** Every test stood for
+  seven days, whatever it said. Vlad: "can we make sure we test more tools more often? we still have
+  quite a few tools without the full points, i don't want to wait a week, i need to text on the lab
+  a mt more often". The site scores a listing on every try of the last 30 days, and counts a low
+  score only once a second day agrees, so another test helps most where something didn't answer
+  (`cmd/anchor-lab/schedule.go`):
+  - *Some tools answered,* or too few calls worked to time it: a day.
+  - *Every tool answered:* three days.
+  - *Nothing answered,* or it didn't connect: a day, and seven once a test on another day agrees.
+    Most of these want a key we don't have, and asking every day won't change that.
+  - *A server of the site's index:* seven days, since no score waits on it. The list says which
+    they are (`index`), so a list made before this treats them all as reviewed until it's made again.
+  - `-retest` stays, as the longest any test stands.
+  - *The order* is chosen again before each test: the reviewed listings before the index, and the
+    one that's waited longest first. It went through the list from the top, where a server that fell
+    due behind it waited for the whole round.
+  - *The box manages it.* It ran 278, 268 and 259 tests on its three fullest days that month, at
+    about five minutes each. Played forward over the results of 22 December at 270 a day, what's due
+    is cleared in five days and stays cleared. At 200 a day only the index falls behind.
+  - A server the box failed under is tested again after an hour, where it came round with the list.
+  - *Rejected:* every server every day. It's 1,000 tests, four times what the box can do, and most
+    of the calls would go to servers that want a key or have full marks.
+- **An API's description is read from where it is (22 December 2026).** Of the 100 reviewed listings
+  the lab had never explored, 88 were HTTP APIs whose description it couldn't use. A listing often
+  gives GitHub's page about the file, which is HTML, so `github.com/.../blob/...` is read as the
+  file itself, and a description that moved is followed, three times at most, to an address the lab
+  may call. The API's own calls still follow nothing. A file on GitHub, or one that moved, that
+  doesn't say where its API is, is refused: the calls would go to GitHub or a documentation site,
+  whose 404s would be held against the API. Nine of the 88 can be read now. Most of the rest name a
+  server address with a blank in it, or the listing links a repository or a page and not the file.
+- **A server is retested per model.** How long a test stands is counted per server and
   model, so switching models tests every server again under the new one.
 - **A bench with no program in a cell keeps no score.** If the model wrote programs and none
   reached a cell, the cells are broken, and the score would measure the box, not the model.
@@ -1441,7 +1471,7 @@ real run, because the page should be shaped by what the results look like.
 | A program's build, and its run | 3 min, 90 s (2 min at most) | `buildLimit`, `JobTimeout`, `maxRunLimit` |
 | A program, and what's kept of its output | 256 KB, 64 KB | `maxSource`, `maxOutput` in `cell.go` |
 | A cell's memory, processes, life | 6 GB, 512, 7 min | `anchor-lab-cell@.service` |
-| A server's test stands for | 7 days | `-retest` |
+| A server's test stands for: some tools answered, all did, neither or the index's | 1 day, 3 days, 7 days | `againShort`, `againFull`, `-retest` |
 | Between two servers | 20 s | `-pause` |
 | Targets from the listings alone, 14 November 2026 | 61 | `anchor-lab targets -data data` |
 | Bench cases: callable, traps, servers | 43, 7, 5 | `bench/cases.go`, version `anchor-lab-bench/1` |

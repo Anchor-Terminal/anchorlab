@@ -35,6 +35,9 @@ import (
 // in YAML and 14 MB in JSON on 22 November 2026.
 const MaxSpec = 32 << 20
 
+// maxSpecHops is how many times a description may send the lab on to another address.
+const maxSpecHops = 3
+
 // MaxOperations is how many of an API's GET operations a run offers a model, in the order the
 // document's paths sort. A run's calls can't cover more, and a big API has hundreds.
 const MaxOperations = 60
@@ -76,28 +79,59 @@ func (s *Session) Operations() (all, reads, offered int) {
 	return s.api.All, s.api.Reads, s.api.Offered
 }
 
+// rawHost serves the files of GitHub's repositories as they are.
+const rawHost = "raw.githubusercontent.com"
+
+// rawFile is the file itself for an address of GitHub's page about it: a listing often gives the
+// page a person reads, github.com/owner/repo/blob/main/openapi.yaml, whose answer is HTML.
+func rawFile(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" || u.Host != "github.com" {
+		return address
+	}
+	p := strings.SplitN(strings.TrimPrefix(u.EscapedPath(), "/"), "/", 4)
+	if len(p) != 4 || p[2] != "blob" || p[0] == "" || p[1] == "" || !strings.Contains(p[3], "/") {
+		return address
+	}
+	return "https://" + rawHost + "/" + p[0] + "/" + p[1] + "/" + p[3]
+}
+
 // OpenAPI opens an HTTP API from its OpenAPI document, in JSON or YAML, at specURL. base is where
 // the API's requests go. Empty takes the document's first server, and a document with none means
 // the address the document came from. The tools are the API's operations: every GET one, up to
 // MaxOperations, and every other one marked as changing something, which the lab never calls.
 func OpenAPI(ctx context.Context, specURL, base, userAgent string, lim Limits) (*Session, []Tool, error) {
+	specURL = rawFile(specURL)
 	if err := CheckURL(specURL); err != nil {
 		return nil, nil, &ErrStatus{"refused", err.Error()}
 	}
 	client := NewClient(lim.CallTimeout)
 	start := time.Now()
-	req, err := http.NewRequestWithContext(ctx, "GET", specURL, nil)
-	if err != nil {
-		return nil, nil, &ErrStatus{"refused", err.Error()}
-	}
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "application/json, application/yaml, text/yaml, */*;q=0.5")
-	resp, err := client.Do(req)
-	if err != nil {
-		if isTimeout(err) {
-			return nil, nil, &ErrStatus{"timeout", "the description didn't answer in " + lim.CallTimeout.String()}
+	var resp *http.Response
+	moved := false
+	for hops := 0; ; hops++ {
+		req, err := http.NewRequestWithContext(ctx, "GET", specURL, nil)
+		if err != nil {
+			return nil, nil, &ErrStatus{"refused", err.Error()}
 		}
-		return nil, nil, &ErrStatus{"unreachable", clip(err.Error(), 300)}
+		req.Header.Set("User-Agent", userAgent)
+		req.Header.Set("Accept", "application/json, application/yaml, text/yaml, */*;q=0.5")
+		if resp, err = client.Do(req); err != nil {
+			if isTimeout(err) {
+				return nil, nil, &ErrStatus{"timeout", "the description didn't answer in " + lim.CallTimeout.String()}
+			}
+			return nil, nil, &ErrStatus{"unreachable", clip(err.Error(), 300)}
+		}
+		// a description that moved is read where it went. The API's own calls still follow nothing
+		to, err := resp.Location()
+		if err != nil || resp.StatusCode/100 != 3 || hops == maxSpecHops {
+			break
+		}
+		resp.Body.Close()
+		specURL, moved = to.String(), true
+		if err := CheckURL(specURL); err != nil {
+			return nil, nil, &ErrStatus{"refused", "the description moved: " + err.Error()}
+		}
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxSpec+1))
@@ -164,8 +198,13 @@ func OpenAPI(ctx context.Context, specURL, base, userAgent string, lim Limits) (
 		if strings.ContainsAny(base, "{}") {
 			return nil, nil, &ErrStatus{"error", "the description's server address has variables in it: give the API's address"}
 		}
-		// a server address may be relative to where the description is
+		// a server address may be relative to where the description is, but not when that's GitHub's
+		// copy of the file or somewhere it moved to, a documentation site as a rule: every call would
+		// go there, and its 404s would be the API's
 		if at, err := url.Parse(specURL); err == nil {
+			if ref, err := url.Parse(base); err == nil && ref.Host == "" && (moved || at.Host == rawHost) {
+				return nil, nil, &ErrStatus{"error", "the description doesn't say where the API is: give the API's address"}
+			}
 			if ref, err := url.Parse(base); err == nil {
 				base = at.ResolveReference(ref).String()
 			}

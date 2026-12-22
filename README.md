@@ -383,7 +383,9 @@ line, then the lines as the harness wrote them). The site keeps N and asks for w
 
 ## Testing again
 
-A server's test stands for 7 days, or until the model changes. To test some again sooner, with
+A server is tested again after a day when some of its tools didn't answer, after three when all of
+them did, and after 7 days when nothing answered on two days or it's from the index (DESIGN.md, "A
+server is tested again by what its last test found"). Changing the model tests them all again. To test some again sooner, with
 the lab's model or another:
 
 ```

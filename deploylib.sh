@@ -54,7 +54,7 @@ step_end() {
     mkdir -p "$keep"
     printf '%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$step" "$s" "$1" >> "$times"
     [ "$s" -lt 5 ] || note "took $(dur "$s")"
-    done_steps+=("$(printf '%-34s %7s' "$step" "$(dur "$s")")$([ "$1" = "done" ] || echo "  $1")")
+    [ "$step" = "done" ] || done_steps+=("$(printf '%-34s %7s' "$step" "$(dur "$s")")$([ "$1" = "done" ] || echo "  $1")")
     step=""
 }
 

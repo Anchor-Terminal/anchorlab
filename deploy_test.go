@@ -29,6 +29,8 @@ func (b *deployBox) write(path, body string) {
 func (b *deployBox) git(dir string, args ...string) string {
 	b.t.Helper()
 	c := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-C", dir}, args...)...)
+	// nobody's own git settings: one that signs commits would wait here for a passphrase
+	c.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_TERMINAL_PROMPT=0")
 	out, err := c.CombinedOutput()
 	if err != nil {
 		b.t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -108,7 +110,7 @@ esac
 			b.env = append(b.env, kv)
 		}
 	}
-	b.env = append(b.env, "PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"), "XDG_STATE_HOME="+filepath.Join(dir, "keep"),
+	b.env = append(b.env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "PATH="+filepath.Join(dir, "bin")+":"+os.Getenv("PATH"), "XDG_STATE_HOME="+filepath.Join(dir, "keep"),
 		"ANCHOR_LAB_STATE="+filepath.Join(dir, "state"), "ANCHOR_LAB_BIN="+filepath.Join(dir, "installed"), "MODELS="+filepath.Join(dir, "models"), "HOME="+dir)
 	return b
 }
@@ -126,6 +128,9 @@ const (
 
 // What a deploy does goes by what changed (DESIGN.md, "A deploy installs what changed").
 func TestDeploy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("it runs a dozen deploys, and the box is in the middle of one")
+	}
 	b := newDeployBox(t)
 	all := []string{callBuild, callModels, callLab, callPause, callLift, callList}
 	check := func(what string, args []string, worked bool, want ...string) string {

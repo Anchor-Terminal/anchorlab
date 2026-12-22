@@ -14,7 +14,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 if [ -f private/settings.env ]; then set -a; . private/settings.env; set +a; fi
 cases="${1:-${ANCHOR_LAB_BENCH_CASES:-}}"
 tags=()
-cleanup() { rm -f bench/zz_private.go bench/zz_private_test.go; }
+watch=""
+cleanup() { rm -f bench/zz_private.go bench/zz_private_test.go "$watch"; }
 trap cleanup EXIT
 if [ -n "$cases" ]; then
     [ -f "$cases" ] || { echo "no file $cases"; exit 1; }
@@ -24,28 +25,22 @@ if [ -n "$cases" ]; then
     [ -f "$t" ] && cp "$t" bench/zz_private_test.go
     tags=(-tags privatebench)
 fi
+took() { echo "$1 took $(($(date +%s) - since))s"; since=$(date +%s); }
+since=$(date +%s)
 go vet "${tags[@]}" ./...
-# a line a package, with how long it took and how many tests passed. Go keeps the result of a package
-# nothing changed under (cached), so only the ones that could differ run. What a package's tests
-# printed is shown only when it failed
-go test -short -v "${tags[@]}" ./... 2>&1 | awk '
-    /no test files/ { next }
-    /^ok / {
-        n++; all += t; how = $3
-        if (/\(cached\)/) { c++; how = "(cached)" }
-        printf "ok    %-52s %9s  %d tests\n", $2, how, t; fflush()
-        t = 0; said = ""; next
-    }
-    /^FAIL[ \t]+[^ \t]/ { printf "%s%s\n", said, $0; fflush(); t = 0; said = ""; next }
-    /^=== / || /^PASS$/ { next }
-    /^--- PASS/ { t++; next }
-    /^ +--- PASS/ { next }
-    { said = said $0 "\n" }
-    END { printf "%s", said; printf "%d packages passed, %d of them unchanged since they last did, %d tests\n", n, c, all }'
+took vet
+# cmd/testwatch says how the tests get on as they run: each package as it ends, what's still going, and
+# the slowest. Go keeps the result of a package nothing changed under (cached). A test that hangs is
+# stopped after four minutes, with where it was
+watch="$(mktemp)"
+go build -o "$watch" ./cmd/testwatch
+go test -json -short -timeout 4m "${tags[@]}" ./... </dev/null 2>&1 | "$watch"
+took "the tests"
 # the version is when it was built and from which commit, with .dirty when the tree had changes
 # git hadn't committed: a score names the harness that made it, and a date alone doesn't say what
 # code that was (gBench writes the harness's commit and a dirty flag on every result)
 commit="$(git rev-parse --short=12 HEAD 2>/dev/null || echo nogit)"
 git diff --quiet HEAD -- 2>/dev/null || commit="$commit.dirty"
 go build "${tags[@]}" -trimpath -ldflags "-X main.version=$(date -u +%Y.%m.%d-%H%M)+$commit" -o anchor-lab ./cmd/anchor-lab
+took "the build"
 ./anchor-lab version

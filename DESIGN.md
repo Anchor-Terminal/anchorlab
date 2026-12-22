@@ -276,7 +276,31 @@ small, they use the standard library only, and they treat everything above as da
   pause, so the deploy wrote its own half hour over a night's and lifted it. And one set during the
   deploy was lifted with the deploy's own. Now `anchor-lab pause -unless-paused` does the first in
   one step, and `pause -off -only <time>` ends the deploy's own pause and no other.
-  The first `-llama` on the box, on 24 November 2026 for Inkling 2 Mini, stopped
+- **A deploy installs what changed (22 December 2026).** Vlad, watching one: "let's make the deploy
+  and the build a bit better, similar to how we do anchor terminal". Every deploy built, paused the
+  lab and restarted it, for a line in the README too, and said nothing while it waited.
+  - *The choice* is made from files, as the site's is: every file the lab is built from with its
+    hash, our settings, the private bench set and Go's version, kept when a deploy works
+    (`deployed.code`) and compared at the next (`deploylib.sh`). Notes, tests and the deploy's own
+    scripts aren't in it, and a file nobody thought of is, so the mistake it can make is an install
+    that wasn't needed. With no list, no installed lab, or a lab that isn't running, it's everything.
+  - *Nothing changed:* no build, no sudo, no pause and no restart. The model files are looked at and
+    the list of servers is made again. *Only `models/install.sh` or llama-server's units:* those,
+    under a pause, without building or restarting the lab.
+  - *The clock.* Each step is timed, says how long it usually takes (the median of its last five),
+    and on a terminal shows how long it's been going. `-times` lists them and `-log` the deploys.
+  - *One at a time,* by a lock the system lets go of however the deploy ends.
+  - *The build* went from about 150 seconds to 10. All of that was one test, which sat through the
+    30 seconds and 2 minutes the harness gives a model's server to come back. `build.sh` says how
+    many packages passed and how many hadn't changed, in one line, where it printed one a package.
+  - *Tested* (`deploy_test.go`) by running the real script in a clone with stand-ins for sudo,
+    systemctl, the installs and the harness: each choice, a failed install, someone's own pause, a
+    deploy that arrives with the pull, and two at once.
+  - *Rejected: running detached from the terminal,* as the site's does. The installs need sudo, whose
+    password belongs to the terminal that gave it, so a deploy that lost its terminal would stop at
+    the first install anyway. The site's needs no sudo and takes twenty minutes; this one takes
+    about one. A terminal lost part way lifts the pause or leaves it to end by itself in 30 minutes.
+- **The first `-llama` on the box**, on 24 November 2026 for Inkling 2 Mini, stopped
   at "LLAMA_CPP in private/settings.env names no llama.cpp checkout": the setting was new and the
   box's settings didn't have it. So an empty `LLAMA_CPP` is looked for (a clone of llama.cpp up to
   three folders down from home, beside the anchorlab clone, or in `/opt`, `/srv`,

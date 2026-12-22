@@ -108,6 +108,7 @@ func OpenAPI(ctx context.Context, specURL, base, userAgent string, lim Limits) (
 	client := NewClient(lim.CallTimeout)
 	start := time.Now()
 	var resp *http.Response
+	moved := false
 	for hops := 0; ; hops++ {
 		req, err := http.NewRequestWithContext(ctx, "GET", specURL, nil)
 		if err != nil {
@@ -127,7 +128,7 @@ func OpenAPI(ctx context.Context, specURL, base, userAgent string, lim Limits) (
 			break
 		}
 		resp.Body.Close()
-		specURL = to.String()
+		specURL, moved = to.String(), true
 		if err := CheckURL(specURL); err != nil {
 			return nil, nil, &ErrStatus{"refused", "the description moved: " + err.Error()}
 		}
@@ -198,9 +199,10 @@ func OpenAPI(ctx context.Context, specURL, base, userAgent string, lim Limits) (
 			return nil, nil, &ErrStatus{"error", "the description's server address has variables in it: give the API's address"}
 		}
 		// a server address may be relative to where the description is, but not when that's GitHub's
-		// copy of the file: every call would go to GitHub, and its 404s would be the API's
+		// copy of the file or somewhere it moved to, a documentation site as a rule: every call would
+		// go there, and its 404s would be the API's
 		if at, err := url.Parse(specURL); err == nil {
-			if ref, err := url.Parse(base); err == nil && ref.Host == "" && at.Host == rawHost {
+			if ref, err := url.Parse(base); err == nil && ref.Host == "" && (moved || at.Host == rawHost) {
 				return nil, nil, &ErrStatus{"error", "the description doesn't say where the API is: give the API's address"}
 			}
 			if ref, err := url.Parse(base); err == nil {

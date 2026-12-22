@@ -933,8 +933,10 @@ small, they use the standard library only, and they treat everything above as da
   the lab had never explored, 88 were HTTP APIs whose description it couldn't use. A listing often
   gives GitHub's page about the file, which is HTML, so `github.com/.../blob/...` is read as the
   file itself, and a description that moved is followed, three times at most, to an address the lab
-  may call. The API's own calls still follow nothing. A file on GitHub that doesn't say where its
-  API is, is refused, since every call would go to GitHub and its 404s would be held against the API.
+  may call. The API's own calls still follow nothing. A file on GitHub, or one that moved, that
+  doesn't say where its API is, is refused: the calls would go to GitHub or a documentation site,
+  whose 404s would be held against the API. Nine of the 88 can be read now. Most of the rest name a
+  server address with a blank in it, or the listing links a repository or a page and not the file.
 - **A server is retested per model.** How long a test stands is counted per server and
   model, so switching models tests every server again under the new one.
 - **A bench with no program in a cell keeps no score.** If the model wrote programs and none

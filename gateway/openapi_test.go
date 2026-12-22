@@ -485,6 +485,10 @@ func TestOpenAPIWhereItIs(t *testing.T) {
 		hops++
 		switch r.URL.Path {
 		case "/once":
+			http.Redirect(w, r, "/named.json", http.StatusMovedPermanently)
+		case "/named.json":
+			w.Write([]byte(strings.Replace(petsSpec, `"url": "/v1"`, `"url": "`+srv.URL+`/v1"`, 1)))
+		case "/unnamed":
 			http.Redirect(w, r, srv.URL+"/openapi.json", http.StatusMovedPermanently)
 		case "/inside":
 			http.Redirect(w, r, "ftp://example.com/openapi.json", http.StatusFound)
@@ -495,10 +499,13 @@ func TestOpenAPIWhereItIs(t *testing.T) {
 	defer moved.Close()
 	ctx := context.Background()
 	s, tools, err := OpenAPI(ctx, moved.URL+"/once", "", "t", DefaultLimits)
-	if err != nil || len(tools) == 0 || s.URL != srv.URL+"/v1" { // a relative server address is from where the file is
+	if err != nil || len(tools) == 0 || s.URL != srv.URL+"/v1" {
 		t.Errorf("a description that moved: %v, %d tools", err, len(tools))
 	}
 	var es *ErrStatus
+	if _, _, err := OpenAPI(ctx, moved.URL+"/unnamed", "", "t", DefaultLimits); !errors.As(err, &es) || es.Status != "error" || !strings.Contains(es.Detail, "where the API is") {
+		t.Errorf("one that moved and doesn't say where its API is: %v", err)
+	}
 	if _, _, err := OpenAPI(ctx, moved.URL+"/inside", "", "t", DefaultLimits); !errors.As(err, &es) || es.Status != "refused" {
 		t.Errorf("moved somewhere the lab doesn't call: %v", err)
 	}

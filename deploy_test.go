@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -112,6 +113,8 @@ esac
 	return b
 }
 
+var stamped = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  \S| {3}`)
+
 const (
 	callBuild  = "build\n"
 	callModels = "sudo bash models/install.sh"
@@ -184,6 +187,17 @@ func TestDeploy(t *testing.T) {
 	b.push("agent/agent.go", "package agent // and again\n")
 	if out := check("a new deploy.sh", nil, true, all...); !strings.Contains(out, "the new one carries on") {
 		t.Errorf("the old deploy.sh went on:\n%s", out)
+	}
+
+	// every line says when, and it ends with what each step took
+	out := check("the clock", nil, true, callList)
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		if l != "" && !stamped.MatchString(l) {
+			t.Errorf("a line with no time: %q", l)
+		}
+	}
+	if i := strings.Index(out, "== deployed "); i < 0 || !strings.Contains(out[i:], "the list of servers to test") {
+		t.Errorf("no list of steps at the end:\n%s", out)
 	}
 
 	// one at a time

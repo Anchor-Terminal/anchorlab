@@ -110,6 +110,10 @@ sudo_now() {
     keeper=$!
 }
 
+# fetched downloads a model's files if any is missing. curl draws its progress on stderr, which goes
+# to the terminal as it is.
+fetched() { { asgroup models/fetch.sh "$1" || { [ $? = 2 ] && models/fetch.sh "$1"; }; } | notes; }
+
 # model_files is which model files are here and checked
 model_files() { { find "${MODELS:-/srv/models}" -name '*.sha256' 2>/dev/null || true; } | sort; }
 
@@ -126,11 +130,12 @@ finish() {
         step_end "done"
         log_deploy "done" "$what"
         git rev-parse HEAD > "$keep/deployed.commit"
-        note "$(dur $(($(date +%s) - t0))) in all"
+        report "deployed $(git rev-parse --short HEAD), $what,"
     else
         local at="${step:-the start}"
         step_end failed
         log_deploy "failed at \"$at\"" "$what"
+        report "failed at \"$at\""
     fi
     exit "$r"
 }
@@ -176,7 +181,7 @@ main() {
         if [ "$(git rev-parse HEAD)" = "$old" ]; then
             note "already up to date, at $(git log -1 --format='%h %s')"
         else
-            git log --format='   %h %s' "$old..HEAD"
+            git log --format='%h %s' "$old..HEAD" | notes
             # the deploy that was just pulled is the one that runs
             if ! git diff --quiet "$old" HEAD -- deploy.sh deploylib.sh; then
                 note "the deploy itself changed in the pull, so the new one carries on"
@@ -255,7 +260,7 @@ main() {
     # 5. the model the lab uses, when one of its files is missing or changed in models.txt
     local had; had="$(model_files)"
     say "the model in use"
-    if asgroup models/fetch.sh current || { [ $? = 2 ] && models/fetch.sh current; }; then
+    if fetched current; then
         :
     else
         note "it didn't download and check (above), and the rest goes on: the lab can't use it until it does"
@@ -263,7 +268,7 @@ main() {
     # and the judge's model, which the site asks about pictures (MODELS.md, "The judge"): two
     # files, passed over in a moment once they're here and checked
     say "the judge's model"
-    if asgroup models/fetch.sh shieldstral-1.0-3b || { [ $? = 2 ] && models/fetch.sh shieldstral-1.0-3b; }; then
+    if fetched shieldstral-1.0-3b; then
         :
     else
         note "it didn't download and check (above), and the rest goes on: the judge isn't set up until it does"

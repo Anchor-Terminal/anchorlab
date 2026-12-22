@@ -112,7 +112,8 @@ Anchor Terminal, and lifts the pause. The lab then carries on where it was: an e
 checkpoint, a retest with the servers it hadn't reached, a bench from its start. llama-server is
 restarted only when its presets or its unit changed, so its model stays loaded otherwise.
 
-Each step says how long it usually takes and, on a terminal, how long it's been going.
+Each line has the date and time, each step says how long it usually takes and, on a terminal, how
+long it's been going, and it ends with what every step took.
 
 | | |
 | --- | --- |

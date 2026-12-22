@@ -1442,6 +1442,14 @@ small, they use the standard library only, and they treat everything above as da
   - *A decision model can't be given to anything else.* With a preset the router lists it, so the
     lab's list of models leaves it out, and the commands for a bench, an evaluation, a retest and
     the lab's own model turn it down.
+  - *How far a run has got* (22 December 2026). Vlad, with the models running: "i see no rpogerss when
+    i run the decision models, can we see that and rank them?". The harness writes `decide.case` with
+    how many questions are answered, once the model is loaded and after each answer, and the stats
+    send it as `decideProgress`, with how many an earlier run had answered so the pace is this
+    run's. A run that failed says why in one of four words (`stats.DecideWhys`: old, timeout, server,
+    other); the server's own words stay in the harness's log. Both fields are new and optional, so
+    the format stays `anchor-lab-stats/1`. No score goes out before a run is done: the lines are set on
+    the dev cases, so half a run hasn't got one. The model that's running isn't in the queue.
   - *`-here` stays, for the sample and a set of someone's own.* The harness can't read a file in
     anyone's home. It has to be asked for by name, says what it costs, and waits for a pause like the
     rest (`outsidePauses`).

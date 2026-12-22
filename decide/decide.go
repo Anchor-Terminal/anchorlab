@@ -264,6 +264,15 @@ type Server struct {
 // ErrOld is a server that doesn't know the question.
 var ErrOld = errors.New("the model's server has no /v1/systemone: its llama.cpp is from before decision models (./deploy.sh -llama brings it up to date)")
 
+// ErrServer is a server that didn't answer, stopped part way, or answered with an error or with
+// something else.
+var ErrServer = errors.New("the model's server failed")
+
+// serverErr is one of those: it reads as what happened, and is ErrServer.
+type serverErr struct{ error }
+
+func (e serverErr) Unwrap() []error { return []error{ErrServer, e.error} }
+
 // Ask is an Asker.
 func (sv Server) Ask(ctx context.Context, state string, questions json.RawMessage) (map[string]Weights, error) {
 	ask := map[string]any{"state": state, "questions": questions}
@@ -285,18 +294,18 @@ func (sv Server) Ask(ctx context.Context, state string, questions json.RawMessag
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("the model's server didn't answer: %w", err)
+		return nil, serverErr{fmt.Errorf("the model's server didn't answer: %w", err)}
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return nil, fmt.Errorf("the model's server stopped part way: %w", err)
+		return nil, serverErr{fmt.Errorf("the model's server stopped part way: %w", err)}
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrOld
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the model's server said HTTP %d: %.300s", resp.StatusCode, b)
+		return nil, serverErr{fmt.Errorf("the model's server said HTTP %d: %.300s", resp.StatusCode, b)}
 	}
 	var got struct {
 		Answers map[string]struct {
@@ -305,7 +314,7 @@ func (sv Server) Ask(ctx context.Context, state string, questions json.RawMessag
 		} `json:"answers"`
 	}
 	if err := json.Unmarshal(b, &got); err != nil {
-		return nil, fmt.Errorf("the model's server answered with something else: %w", err)
+		return nil, serverErr{fmt.Errorf("the model's server answered with something else: %w", err)}
 	}
 	round := func(p float64) float64 { return math.Round(p*1e4) / 1e4 }
 	out := map[string]Weights{}

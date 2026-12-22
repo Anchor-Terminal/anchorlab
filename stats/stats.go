@@ -62,6 +62,8 @@ type Stats struct {
 	PausedUntil time.Time `json:"pausedUntil,omitempty"`
 	// Progress is how far the evaluation in progress has got, nil when there's none
 	Progress *Progress `json:"progress,omitempty"`
+	// DecideProgress is how far Deciding has got, nil when there's none
+	DecideProgress *DecideProgress `json:"decideProgress,omitempty"`
 	// Lately is how the latest evaluations and benches ended, newest first, today's and
 	// yesterday's: done, failed, or stopped by the harness starting again
 	Lately []Finished `json:"lately"`
@@ -121,6 +123,24 @@ type Progress struct {
 	LastEvent   time.Time `json:"lastEvent"`
 }
 
+// DecideProgress is the decision run in progress: how many of the set's questions are answered. How
+// they came out is the card's to say, once all of them are. Of is 0 while the model loads.
+type DecideProgress struct {
+	Model string `json:"model"`
+	// Started is when the model was loaded and the first question of this run was asked. From is
+	// how many an earlier run had answered by then, so the pace is Done-From since Started.
+	Started   time.Time `json:"started"`
+	From      int       `json:"from"`
+	Done      int       `json:"done"`
+	Of        int       `json:"of"`
+	LastEvent time.Time `json:"lastEvent"`
+}
+
+// DecideWhys are the words for why a decision run failed: old, the model's server doesn't know the
+// question or the model; timeout, no answer in ten minutes; server, it stopped or answered with an
+// error; and other. The harness's log has the rest.
+var DecideWhys = map[string]bool{"old": true, "timeout": true, "server": true, "other": true}
+
 // Finished is one evaluation, bench or decision run that ended. Kind is evaluate, bench or decide; How is done, failed,
 // stopped (the harness stopping), paused (it goes on after the pause), skipped (asked for from
 // the Lab tab, running or still waiting) or slow (over 10 minutes a question on average, and
@@ -130,6 +150,7 @@ type Finished struct {
 	Model string    `json:"model"`
 	At    time.Time `json:"at"`
 	How   string    `json:"how"`
+	Why   string    `json:"why,omitempty"` // of a decision run that failed, from DecideWhys
 }
 
 // lately is how many endings the stats carry.
@@ -296,6 +317,14 @@ func Collect(c Config) Stats {
 			}
 		}
 	}
+	if s.Deciding != "" { // and so does a decision run's
+		for i, q := range s.Queue {
+			if q.Kind == "decide" && q.Model == s.Deciding {
+				s.Queue = append(s.Queue[:i], s.Queue[i+1:]...)
+				break
+			}
+		}
+	}
 	if s.Model == "" {
 		// with no model a run is connect only, so its connect result finishes it
 		for run := range finished.connected {
@@ -394,6 +423,7 @@ type event struct {
 	Wrong       int       `json:"wrong"`
 	Skipped     int       `json:"skipped"`
 	Unreachable int       `json:"unreachable"`
+	Why         string    `json:"why"` // decide.failed
 }
 
 // events reads today's events file: the counts, the harness's start and the run in progress.
@@ -418,7 +448,7 @@ func events(state string, t time.Time, s *Stats, finished finishedRuns) {
 			cur = nil
 			s.track(e)
 		case "eval.start", "eval.end", "eval.failed", "eval.stopped", "eval.paused", "eval.skipped", "eval.slow", "bench.start", "bench.end", "bench.failed", "bench.stopped", "bench.paused", "bench.skipped",
-			"decide.start", "decide.end", "decide.failed", "decide.stopped", "decide.paused", "decide.skipped":
+			"decide.start", "decide.case", "decide.end", "decide.failed", "decide.stopped", "decide.paused", "decide.skipped":
 			s.track(e)
 		case "run.start":
 			s.Today.Runs++
@@ -919,13 +949,15 @@ func (s *Stats) track(e event) {
 		}
 		finish(k, e.Model, what)
 		if *cur == e.Model {
-			*cur = ""
+			if *cur = ""; kind == "decide" {
+				s.DecideProgress = nil
+			}
 		}
 	case e.Ev == "harness.start":
 		finish("evaluate", s.Evaluating, "stopped")
 		finish("bench", s.Benching, "stopped")
 		finish("decide", s.Deciding, "stopped")
-		s.Benching, s.Evaluating, s.Deciding = "", "", ""
+		s.Benching, s.Evaluating, s.Deciding, s.DecideProgress = "", "", "", nil
 	case what == "start" && modelOK.MatchString(e.Model):
 		switch kind {
 		case "eval":
@@ -933,8 +965,16 @@ func (s *Stats) track(e event) {
 		case "bench":
 			s.Benching = e.Model
 		case "decide":
-			s.Deciding = e.Model
+			s.Deciding, s.DecideProgress = e.Model, &DecideProgress{Model: e.Model, Started: e.T.UTC(), LastEvent: e.T.UTC()}
 		}
+	case e.Ev == "decide.case":
+		if s.DecideProgress == nil || e.Model != s.Deciding || e.Of < 1 || e.Of > 10000 || e.Done < 0 || e.Done > e.Of {
+			return
+		}
+		if s.DecideProgress.Of == 0 {
+			s.DecideProgress.Started, s.DecideProgress.From = e.T.UTC(), e.Done
+		}
+		s.DecideProgress.Done, s.DecideProgress.Of, s.DecideProgress.LastEvent = e.Done, e.Of, e.T.UTC()
 	case how[what] != "" && kind == "eval":
 		finish("evaluate", s.Evaluating, how[what])
 		s.Evaluating = ""
@@ -942,8 +982,10 @@ func (s *Stats) track(e event) {
 		finish("bench", s.Benching, how[what])
 		s.Benching = ""
 	case how[what] != "" && kind == "decide":
-		finish("decide", s.Deciding, how[what])
-		s.Deciding = ""
+		if finish("decide", s.Deciding, how[what]); what == "failed" && s.Deciding != "" && DecideWhys[e.Why] {
+			s.Lately[0].Why = e.Why
+		}
+		s.Deciding, s.DecideProgress = "", nil
 	}
 }
 

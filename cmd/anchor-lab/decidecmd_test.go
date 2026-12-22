@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/Anchor-Terminal/anchorlab/decide"
 	"github.com/Anchor-Terminal/anchorlab/journal"
 	"github.com/Anchor-Terminal/anchorlab/models"
+	"github.com/Anchor-Terminal/anchorlab/stats"
 )
 
 // The command over the public sample, against a stand-in for llama.cpp's server: a run that stopped
@@ -247,6 +249,10 @@ func TestDecideThroughTheHarness(t *testing.T) {
 	if strings.Count(ev, `"decide.start"`) != 2 || strings.Count(ev, `"decide.end"`) != 2 || strings.Count(ev, `"decide.refused"`) != 1 {
 		t.Errorf("events:\n%s", ev)
 	}
+	// how far it has got is written down: once the model is loaded, then after each answer
+	if strings.Count(ev, `"decide.case"`) != 2*168 || !strings.Contains(ev, `"done":0,`) || !strings.Contains(ev, `"done":167,`) {
+		t.Errorf("%d lines of progress, want 168 a model", strings.Count(ev, `"decide.case"`))
+	}
 	// asked for again, it runs again
 	was := asked["d3-nano"]
 	journal.QueueDecide(state, "d3-nano")
@@ -297,6 +303,31 @@ func TestDecidePaused(t *testing.T) {
 	decideQueued(context.Background(), oj, other, whole.URL)
 	if second := asked["kev-4b"] - first; second >= wasked["kev-4b"]-20 {
 		t.Errorf("asked %d after the pause, and a whole run is %d: it started again", second, wasked["kev-4b"])
+	}
+}
+
+// Why a run failed is a word from the list, and the server's own words stay in the harness's log.
+func TestDecideWhy(t *testing.T) {
+	for _, c := range []struct {
+		why    string
+		status int
+	}{{"old", http.StatusNotFound}, {"server", http.StatusInternalServerError}, {"server", http.StatusBadRequest}} {
+		state, j := skipState(t)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "the server's own words", c.status)
+		}))
+		journal.QueueDecide(state, "kev-4b")
+		decideQueued(context.Background(), j, state, srv.URL)
+		srv.Close()
+		if ev := labEvents(t, state); !strings.Contains(ev, `"why":"`+c.why+`"`) || strings.Contains(ev, "own words") {
+			t.Errorf("HTTP %d: want %q in\n%s", c.status, c.why, ev)
+		}
+	}
+	if got := decideWhy(fmt.Errorf("case 3: %w", context.DeadlineExceeded)); got != "timeout" {
+		t.Errorf("a question that took too long: %q", got)
+	}
+	if got := decideWhy(os.ErrPermission); got != "other" || !stats.DecideWhys[got] {
+		t.Errorf("a file it can't write: %q", got)
 	}
 }
 

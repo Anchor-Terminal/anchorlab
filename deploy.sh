@@ -23,7 +23,8 @@
 #      server each restarted only if something of its own changed
 #   7. sudo bash install.sh: the binary and the units, and the harness restarted
 #   8. the list of servers to test, fresh from Anchor Terminal's public API
-#   9. the pause lifted: an evaluation goes on from its checkpoint, a retest with the servers it
+#   9. the pause lifted, if this deploy set it: one somebody set, before or during the deploy, stays
+#      until its own time. Then an evaluation goes on from its checkpoint, a retest with the servers it
 #      hadn't reached, and a bench from its start
 # A pull, a build or an install that fails stops it there. Up to the installs the lab hasn't been
 # touched, and once it's paused the pause is lifted however the deploy ends. A model that doesn't
@@ -79,6 +80,18 @@ remember() {
     note "written to $f: $k=$v"
 }
 
+# lift ends the pause this deploy set, and no other: one somebody set while it ran stays.
+lift() {
+    local kept
+    if ! kept="$(asgroup ./anchor-lab pause -off -only "$paused" -state "$state" 2>/dev/null)"; then
+        note "the pause couldn't be lifted: it ends by itself at $paused"
+    elif [ -n "$kept" ]; then
+        note "somebody paused the lab during the deploy, so it stays paused until ${kept#kept }"
+    else
+        note "the pause is lifted"
+    fi
+}
+
 main() {
     local pull=1 llama=0
     for a in "$@"; do
@@ -103,8 +116,8 @@ main() {
     sudo -v || die "sudo didn't take the password"
     ( while kill -0 $$ 2>/dev/null; do sudo -n -v 2>/dev/null || true; sleep 50; done ) &
     keeper=$!
-    paused=0
-    trap 'r=$?; [ "$paused" = 1 ] && asgroup ./anchor-lab pause -off -state "$state" >/dev/null 2>&1 && echo "   the pause is lifted"; kill "$keeper" 2>/dev/null; exit $r' EXIT
+    paused="" # when the deploy's own pause ends, once it has set one
+    trap 'r=$?; [ -z "$paused" ] || lift; kill "$keeper" 2>/dev/null; exit $r' EXIT
 
     # 1. the pull. old is where the clone was before it, carried over when a new deploy.sh takes over
     local old; old="${ANCHOR_LAB_DEPLOY_FROM:-$(git rev-parse HEAD)}"
@@ -186,12 +199,14 @@ main() {
         if ! ingroup; then
             note "you aren't in the anchorlab group, so it isn't paused: the restart below stops it cleanly"
         else
-            already="$(asgroup ./anchor-lab status -json -state "$state" 2>/dev/null | grep -o '"pausedUntil": *"[^"]*"' | cut -d'"' -f4 || true)"
-            case "$already" in 0001-*) already="" ;; esac # the zero time: no pause
-            if [ -n "$already" ]; then
-                note "it was paused already, until $already, and stays paused after the deploy"
-            elif asgroup ./anchor-lab pause -for 30m -state "$state" >/dev/null; then
-                paused=1
+            # one step, so a pause somebody set is never read wrong and written over
+            local pause; pause="$(asgroup ./anchor-lab pause -unless-paused -for 30m -state "$state" || true)"
+            case "$pause" in
+                "kept "*) already="${pause#kept }"; note "it was paused already, until $already, and stays paused after the deploy" ;;
+                "set "*) paused="${pause#set }" ;;
+                *) note "it couldn't be paused (above): the restart below stops it cleanly" ;;
+            esac
+            if [ -n "$paused" ]; then
                 if systemctl is-active --quiet anchor-lab.service; then
                     # the harness writes harness.paused once it's holding, within seconds of the pause
                     local since seen=0
@@ -237,8 +252,8 @@ main() {
     # 9. the pause comes off in the trap, however this ends
     say "done"
     note "$(./anchor-lab version)$( [ "$(git rev-parse HEAD)" = "$old" ] || echo ", $(git rev-list --count "$old..HEAD") commits newer than before")"
-    if [ "$paused" = 1 ]; then
-        note "the lab goes on within 30 seconds: an evaluation from its checkpoint, a retest with what it hadn't reached, a bench from its start"
+    if [ -n "$paused" ]; then
+        note "once the pause is lifted the lab goes on within 30 seconds: an evaluation from its checkpoint, a retest with what it hadn't reached, a bench from its start"
     elif [ -n "$already" ]; then
         note "the lab is still paused until $already, as it was before the deploy (anchor-lab pause -off to go on now)"
     fi

@@ -80,7 +80,23 @@ func pauseCmd(args []string, w io.Writer) error {
 	state := fs.String("state", "/var/lib/anchor-lab", "where the inbox is")
 	d := fs.Duration("for", 8*time.Hour, "how long, up to 24h")
 	off := fs.Bool("off", false, "end the pause now")
+	unless := fs.Bool("unless-paused", false, "for deploy.sh: leave a pause that holds already as it is, and print `kept` or `set` and when the pause ends")
+	only := fs.String("only", "", "for deploy.sh, with -off: end the pause only if it's the one ending at this time, as -unless-paused printed it, and print `kept` and the time of any other")
 	fs.Parse(args)
+	if *only != "" {
+		until, err := time.Parse(time.RFC3339, *only)
+		if err != nil || !*off {
+			return errors.New("-only: a time as -unless-paused printed it, with -off")
+		}
+		still, err := journal.ResumeOnly(*state, until)
+		if err != nil {
+			return fmt.Errorf("couldn't end the pause: %w (are you in the anchorlab group?)", err)
+		}
+		if !still.IsZero() {
+			fmt.Fprintln(w, "kept", still.Format(time.RFC3339))
+		}
+		return nil
+	}
 	if *off {
 		if err := journal.Resume(*state); err != nil {
 			return fmt.Errorf("couldn't end the pause: %w (are you in the anchorlab group?)", err)
@@ -92,6 +108,18 @@ func pauseCmd(args []string, w io.Writer) error {
 		return errors.New("-for: from 1m to 24h")
 	}
 	until := time.Now().Add(*d)
+	if *unless {
+		holds, set, err := journal.PauseUnlessPaused(*state, until)
+		if err != nil {
+			return fmt.Errorf("couldn't pause it: %w (are you in the anchorlab group?)", err)
+		}
+		word := "kept"
+		if set {
+			word = "set"
+		}
+		fmt.Fprintln(w, word, holds.Format(time.RFC3339))
+		return nil
+	}
 	if err := journal.Pause(*state, until); err != nil {
 		return fmt.Errorf("couldn't pause it: %w (are you in the anchorlab group?)", err)
 	}

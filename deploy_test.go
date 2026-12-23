@@ -194,6 +194,15 @@ func TestDeploy(t *testing.T) {
 		t.Errorf("the old deploy.sh went on:\n%s", out)
 	}
 
+	// a decision model's runs in a terminal are read for their scores, when there are any
+	if _, calls, _ := b.deploy(); strings.Contains(calls, "decide -kept") {
+		t.Errorf("it looked for runs that aren't there:\n%s", calls)
+	}
+	os.MkdirAll(filepath.Join(b.clone, "private/decide/ask"), 0o755)
+	if out, calls, ok := b.deploy(); !ok || !strings.Contains(calls, "lab decide -kept -state") {
+		t.Errorf("the runs in private/ weren't read:\n%s\n%s", calls, out)
+	}
+
 	// every line says when, and it ends with what each step took
 	out := check("the clock", nil, true, callList)
 	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {

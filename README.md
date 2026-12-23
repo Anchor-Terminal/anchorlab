@@ -461,6 +461,14 @@ waits. A pause (`anchor-lab pause`, or the Lab tab's) stops one within five seco
 from the answers it kept; `anchor-lab skip -model <name>` drops it. Asking again for one that's done
 runs it again.
 
+With `-cpu` the lab runs them on the processor instead, for how long each takes there and whether it
+answers as well. It's a run of its own, named `<model>+cpu`, and its scores are kept beside the GPU's.
+It keeps eight threads busy, so it's loud, and it takes hours for the bigger ones:
+
+```
+anchor-lab decide -set ask -cpu -model all
+```
+
 The sample, or a set of your own, isn't the lab's work, and runs in your terminal when you say `-here`:
 
 ```
@@ -507,8 +515,8 @@ when there's more than one; the harness's goes to its log. Part of d3 nano's, fr
 MODELS.md, "The decision models", has every model's.
 
 The site's admin page shows them, on its Lab tab. After each model, the run keeps a card of its
-scores, with whether it ran on the GPU or the processor, on the test cases in `/var/lib/anchor-lab/decide/ask/<model>.json` (`-state` moves it),
-a folder the `anchorlab` group can write to, and the stats service sends the copies with the rest
+scores on the test cases in `/var/lib/anchor-lab/decide/ask/`, `<model>.gpu.json` or `<model>.cpu.json` by
+what it ran on (`-state` moves it), a folder the `anchorlab` group can write to, and the stats service sends the copies with the rest
 of the lab's numbers. Only numbers and the measures' names go: no question and no answer. A set of
 your own isn't sent.
 

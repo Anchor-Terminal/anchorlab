@@ -1445,6 +1445,22 @@ small, they use the standard library only, and they treat everything above as da
   - *`-here` stays, for the sample and a set of someone's own.* The harness can't read a file in
     anyone's home. It has to be asked for by name, says what it costs, and waits for a pause like the
     rest (`outsidePauses`).
+  - *The decision models on the processor too* (23 December 2026). Vlad: "can we show how much they
+    took on cpu vs gpu? and how good they were on each of them". A model had one card, so its run on
+    the GPU wrote over the one from the processor. It has two now, `<model>.gpu.json` and
+    `<model>.cpu.json`, and the stats send both, each with its `on`. The older file is still read, as
+    what it ran on. The fields are the same, so the format stays `anchor-lab-stats/1`.
+    - *Through the harness,* as a model of its own: `presets.ini` has each decision model a second
+      time as `<model>+cpu`, the same file with nothing on the GPU and eight threads, as the judge
+      has. So a run there is queued, skipped and paused by that name like any other, and the unit
+      needs nothing new. `anchor-lab decide -set ask -cpu`, or `decide` with `all+cpu` from the site.
+      It's loud, which is why it's asked for apart and never runs with the GPU's.
+    - *The runs already made in a terminal are kept.* Their answers are in the clone's `private/`,
+      with each one's time, so `anchor-lab decide -kept` scores them again and loads nothing.
+      `deploy.sh` does it. One that didn't finish gets no score: the lines are set on all the dev
+      cases.
+    - *Not a second server on the processor,* as the judge has: it would sit loaded for a run a
+      month, and the harness can't start one, since it runs with no right to.
 
 ## How it gets to the site
 

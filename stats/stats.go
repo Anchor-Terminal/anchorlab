@@ -88,7 +88,8 @@ type Stats struct {
 	// box that judges none
 	Judged *Judged `json:"judged,omitempty"`
 	// Decide is how each decision model read Anchor Terminal's questions on the test cases, as
-	// anchor-lab decide -set ask last left it (decide.go): absent until one has been through them
+	// anchor-lab decide -set ask last left it (decide.go), one for the GPU and one for the processor,
+	// whichever it has been through them on: absent until one has
 	Decide []decide.Card `json:"decide,omitempty"`
 }
 

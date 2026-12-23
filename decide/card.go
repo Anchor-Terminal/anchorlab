@@ -3,6 +3,7 @@ package decide
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,9 +22,9 @@ type Card struct {
 	Set   string    `json:"set"`
 	Model string    `json:"model"`
 	At    time.Time `json:"at"`
-	// On is what the model ran on, gpu or cpu, since a time means nothing without it. Empty is a
-	// card from before 21 December 2026, all of which ran on the processor, or a server given with
-	// -url.
+	// On is what the model ran on, gpu or cpu, since a time means nothing without it. A model has a
+	// card for each (CardFile). Empty is a card from before 21 December 2026, all of which ran on the
+	// processor, or a server given with -url.
 	On    string    `json:"on,omitempty"`
 	Cases int       `json:"cases"`
 	MsP50 int64     `json:"msP50"` // a case's time, the middle one
@@ -44,12 +45,47 @@ func CardDir(state, set string) string { return filepath.Join(state, "decide", s
 
 var cardName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,63}$`)
 
-// WriteCard keeps a card as <state>/decide/<set>/<model>.json, whole or not at all. The folder is
+// CardFile is a card's file: <state>/decide/<set>/<model>.gpu.json or .cpu.json, so a run on one never
+// writes over the other's. With no on it's <model>.json, where every card was until 23 December
+// 2026, whatever it ran on, and where one that doesn't know still goes.
+func CardFile(state, set, model, on string) string {
+	if on != "" {
+		model += "." + on
+	}
+	return filepath.Join(CardDir(state, set), model+".json")
+}
+
+// ReadCard is the card a model has for what it ran on, gpu or cpu, from its own file or the one all
+// cards were in before. One from before that doesn't say was the processor's. False when there's
+// none, or it isn't in the format or is another's.
+func ReadCard(state, set, model, on string) (Card, bool) {
+	for _, file := range []string{CardFile(state, set, model, on), CardFile(state, set, model, "")} {
+		f, err := os.Open(file)
+		if err != nil {
+			continue
+		}
+		b, err := io.ReadAll(io.LimitReader(f, 64<<10))
+		f.Close()
+		var c Card
+		if err != nil || json.Unmarshal(b, &c) != nil || c.V != CardVersion || c.Set != set || c.Model != model || c.At.IsZero() {
+			continue
+		}
+		if c.On == on || c.On == "" && on == "cpu" {
+			return c, true
+		}
+	}
+	return Card{}, false
+}
+
+// WriteCard keeps a card in its file (CardFile), whole or not at all. The folder is
 // the anchorlab group's (install.sh), so whoever in it runs the command next can write over it, and
 // the stats service, in the group too, can read it.
 func WriteCard(state string, c Card) error {
 	if !cardName.MatchString(c.Set) || !cardName.MatchString(c.Model) {
 		return errors.New("a card's set and model are names, not paths")
+	}
+	if c.On != "" && c.On != "gpu" && c.On != "cpu" {
+		return errors.New("a card is from the gpu or the cpu")
 	}
 	dir := CardDir(state, c.Set)
 	if err := os.MkdirAll(dir, 0o2770); err != nil {
@@ -76,5 +112,5 @@ func WriteCard(state string, c Card) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), filepath.Join(dir, c.Model+".json"))
+	return os.Rename(f.Name(), CardFile(state, c.Set, c.Model, c.On))
 }

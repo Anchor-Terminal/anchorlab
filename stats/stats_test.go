@@ -523,4 +523,28 @@ func TestDecideCards(t *testing.T) {
 		len(d.Test) != 1 || d.Test[0] != (decide.Measure{Name: "category, one step", Right: 50, Of: 52}) {
 		t.Errorf("checked: %+v", d)
 	}
+	// one from the processor goes beside it, and doesn't write over it
+	card.On, card.MsP50 = "cpu", 9400
+	if err := decide.WriteCard(c.State, card); err != nil {
+		t.Fatal(err)
+	}
+	if s := Collect(c); len(s.Decide) != 2 || s.Decide[0].On != "gpu" || s.Decide[0].MsP50 != 1180 || s.Decide[1].On != "cpu" || s.Decide[1].MsP50 != 9400 {
+		t.Errorf("both: %+v", s.Decide)
+	}
+	card.On = "tpu"
+	if err := decide.WriteCard(c.State, card); err == nil {
+		t.Error("a card from something else was kept")
+	}
+	// a card from before each had its own file still goes out, as what it ran on, and one from before
+	// a card said was the processor's
+	old := `{"v":"` + decide.CardVersion + `","set":"ask","model":"d3-lite","at":"2026-12-21T09:00:00Z","cases":167,"msP50":700,"on":"gpu","test":[]}`
+	write(t, filepath.Join(c.State, "decide", "ask", "d3-lite.json"), old)
+	write(t, filepath.Join(c.State, "decide", "ask", "kev-0.8b.json"), strings.NewReplacer("d3-lite", "kev-0.8b", `"on":"gpu",`, "").Replace(old))
+	got := ""
+	for _, d := range Collect(c).Decide {
+		got += d.Model + " " + d.On + ", "
+	}
+	if got != "kev-0.8b cpu, d3-lite gpu, d3-nano gpu, d3-nano cpu, " {
+		t.Errorf("with the older files: %s", got)
+	}
 }

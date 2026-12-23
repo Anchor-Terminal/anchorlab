@@ -236,14 +236,26 @@ func TestDecideCommand(t *testing.T) {
 	if ms, _ := journal.DecideRequests(state); len(ms) != len(models.Decide()) {
 		t.Errorf("all: queued %q", ms)
 	}
-	for _, m := range []string{"", "gpt-oss-120b", "../../etc/passwd"} {
+	// and on the processor, beside the ones waiting for the GPU
+	if did, err := sv.do(Command{V: CommandVersion, Do: "decide", Model: "all+cpu"}); err != nil || !strings.HasSuffix(did, "decision models, on the processor") {
+		t.Errorf("all on the processor: %q %v", did, err)
+	}
+	if ms, _ := journal.DecideRequests(state); len(ms) != 2*len(models.Decide()) || !models.IsDecide(ms[len(ms)-1]) || !strings.HasSuffix(ms[len(ms)-1], models.OnCPU) {
+		t.Errorf("all on both: queued %q", ms)
+	}
+	if did, err := sv.do(Command{V: CommandVersion, Do: "decide", Model: "d3-nano+cpu"}); err != nil || did != "queued the ask set for d3-nano, on the processor" {
+		t.Errorf("one on the processor: %q %v", did, err)
+	}
+	for _, m := range []string{"", "+cpu", "gpt-oss-120b", "gpt-oss-120b+cpu", "../../etc/passwd"} {
 		if _, err := sv.do(Command{V: CommandVersion, Do: "decide", Model: m}); err == nil {
 			t.Errorf("decide with %q was taken", m)
 		}
 	}
 	for _, do := range []string{"bench", "eval", "model", "retest"} {
-		if _, err := sv.do(Command{V: CommandVersion, Do: do, Model: "d3-nano", Slugs: []string{"*"}}); err == nil {
-			t.Errorf("%s with a decision model was taken", do)
+		for _, m := range []string{"d3-nano", "d3-nano+cpu"} {
+			if _, err := sv.do(Command{V: CommandVersion, Do: do, Model: m, Slugs: []string{"*"}}); err == nil {
+				t.Errorf("%s with %s was taken", do, m)
+			}
 		}
 	}
 }

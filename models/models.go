@@ -48,14 +48,31 @@ func Decide() []string {
 	return out
 }
 
-// IsDecide says whether a model is a decision model: one that picks from options and writes nothing.
+// OnCPU ends the name of a decision model's second preset, the same file kept on the processor: how a
+// run there is asked for, queued, skipped and named (DESIGN.md, "The decision models on the
+// processor too").
+const OnCPU = "+cpu"
+
+// IsDecide says whether a model is a decision model, by either of its names: one that picks from
+// options and writes nothing.
 func IsDecide(model string) bool {
+	m, _ := DecideOn(model)
+	return m != ""
+}
+
+// DecideOn is the decision model a name asks for and what it runs on, gpu or cpu: both empty for a
+// name that isn't one.
+func DecideOn(name string) (model, on string) {
+	base, cpu := strings.CutSuffix(name, OnCPU)
 	for _, m := range Decide() {
-		if m == model {
-			return true
+		if m == base {
+			if cpu {
+				return m, "cpu"
+			}
+			return m, "gpu"
 		}
 	}
-	return false
+	return "", ""
 }
 
 // Path is where a model's first file is in the models folder: "" for a model that isn't in the list.

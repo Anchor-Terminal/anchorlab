@@ -243,9 +243,19 @@ func (sv *Server) do(c Command) (string, error) {
 		}
 		return "queued a bench of " + c.Model, nil
 	case "decide":
-		ms := []string{c.Model}
-		if c.Model == "all" {
+		// a model, or all, on the GPU; with +cpu after it, on the processor (models.OnCPU)
+		ms, where := []string{c.Model}, ""
+		which, cpu := strings.CutSuffix(c.Model, models.OnCPU)
+		if cpu {
+			where = ", on the processor"
+		}
+		if which == "all" {
 			ms = models.Decide()
+			for i := range ms {
+				if cpu {
+					ms[i] += models.OnCPU
+				}
+			}
 		} else if !models.IsDecide(c.Model) {
 			return "", errors.New("a decision model, or all")
 		}
@@ -254,10 +264,10 @@ func (sv *Server) do(c Command) (string, error) {
 				return "", errors.New("couldn't queue it")
 			}
 		}
-		if c.Model == "all" {
-			return "queued the " + strconv.Itoa(len(ms)) + " decision models", nil
+		if which == "all" {
+			return "queued the " + strconv.Itoa(len(ms)) + " decision models" + where, nil
 		}
-		return "queued the ask set for " + c.Model, nil
+		return "queued the ask set for " + which + where, nil
 	case "eval":
 		if !commandModel.MatchString(c.Model) || strings.Contains(c.Model, "..") {
 			return "", errors.New("a model to evaluate")

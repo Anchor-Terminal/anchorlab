@@ -8,7 +8,7 @@
 //	anchor-lab sync      what the site's server may ask over SSH: "export N" or "targets"
 //	anchor-lab stats     numbers about the lab over HTTP, for the site's admin page and nobody else
 //	anchor-lab judge     ask the judge about a picture, from a terminal on the box
-//	anchor-lab decide    put decision models through questions with known answers, on the processor
+//	anchor-lab decide    put decision models through questions with known answers
 //	anchor-lab status    the lab from a terminal: on the box, or -from the box's stats
 //	anchor-lab model     which model the lab uses; `model use <name>` switches it
 //	anchor-lab pause     stop the lab for a while (-for 8h), or -off to go on now

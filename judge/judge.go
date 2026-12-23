@@ -350,8 +350,8 @@ func (s Server) State(ctx context.Context) string {
 	return "down"
 }
 
-// unanswered says which way a request to the model server went wrong before any answer came.
-func unanswered(ctx context.Context, err error) error {
+// Unanswered says which way a request to a model server went wrong before any answer came.
+func Unanswered(ctx context.Context, err error) error {
 	var ne net.Error
 	switch {
 	case ctx.Err() != nil, errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
@@ -398,12 +398,12 @@ func (s Server) Ask(ctx context.Context, instruct, query, mime string, picture [
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := s.client().Do(req)
 	if err != nil {
-		return 0, unanswered(ctx, err)
+		return 0, Unanswered(ctx, err)
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		if e := unanswered(ctx, err); e == ErrSlow {
+		if e := Unanswered(ctx, err); e == ErrSlow {
 			return 0, e
 		}
 		return 0, ErrDropped

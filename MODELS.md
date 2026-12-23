@@ -481,6 +481,35 @@ this command. The site's two are marked kindly: any category that has what they 
   instruction named. A decision model can still only choose from the list, so whoever plants one
   gets a worse answer for themselves and nothing else happens.
 
+### The model the site asks
+
+One decision model answers the site's questions about a text (README.md, "Questions about a text").
+It's `d3-flash`, in a server of its own, `llama-ask.service`, on `127.0.0.1:8083`:
+
+```
+models/fetch.sh d3-flash
+sudo bash models/install.sh
+```
+
+`deploy.sh` does both. It's on the GPU, because a person waits for the answer, and it stays there:
+the router would unload it for the lab's next model, or unload that for it. By llama.cpp's own
+estimate it holds about 14 GB: 6 for the model and 8 to work in. The lab's models have that much less,
+which the largest (76 GB) will feel as a shorter context.
+
+- **Another model** is `ANCHOR_LAB_ASK_MODEL` in `private/settings.env`, one of the names above, and
+  a deploy. The answer says which model it was, and the site has lines for `d3-flash` and
+  `nemotron-3.5-decision-8b`.
+- **It starts before the lab's server,** which fits its models into what's left. When it's new or
+  changed, `models/install.sh` stops the lab's server first, so there's room.
+- **If it stops while a large model of the lab's is loaded,** there may be no room to load it again.
+  systemd tries every 10 seconds, and it comes back when the lab changes model. Until then the site
+  is told `down`.
+- **It keeps nothing it's asked about.** The prompt cache in memory is off, the endpoint that shows
+  the last prompt is off, and llama.cpp logs no prompt at the level it runs at.
+
+Its times in the table above were measured with nothing else on the GPU. An evaluation running at
+the same moment slows both.
+
 ## When it doesn't work
 
 - **`vulkaninfo` shows llvmpipe and no Radeon.** The firmware or Mesa is missing or old: section 1.

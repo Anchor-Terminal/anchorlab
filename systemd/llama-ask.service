@@ -1,0 +1,58 @@
+# llama.cpp's server for the one decision model that answers the site's questions about a text
+# (MODELS.md, "The model the site asks"; DESIGN.md, "The lab answers questions about a text for the
+# site"). It is a third server, apart from llama-server.service, whose router keeps one model loaded
+# and unloads it for the next: a question asked there would throw out the model an evaluation is in
+# the middle of using. It's on the GPU because a person is waiting for the answer.
+#
+# It listens on this machine only, where the stats service asks it, reads its one file and nothing
+# else of ours, and reaches no network. What it's asked about is what strangers typed: nothing here
+# trusts it, and nothing keeps it. --no-slots takes away the endpoint that would show the last text,
+# and --cache-ram 0 keeps no earlier one.
+#
+# -ub is as large as -b because the model reads a question with all its options in one go, and 8,192
+# tokens because the memory it works in grows with it: 8 GB here, 17 GB at the 16,384 the lab's own
+# preset has. The site's longest question, 123 categories to choose from, is about 4,200.
+# Before= the lab's server: this one takes its place on the GPU first, and the lab's models fit
+# themselves into what's left.
+# Installed by models/install.sh, once the model is downloaded.
+[Unit]
+Description=llama.cpp server for the decision model the site asks
+After=network.target
+Before=llama-server.service
+
+[Service]
+User=llama
+Group=llama
+SupplementaryGroups=render video
+ExecStart=/usr/local/bin/llama-server -m @MODELS@/@FILE@ --alias @MODEL@ -ngl all -c 8192 -b 8192 -ub 8192 -np 1 --cache-ram 0 --no-slots --threads-http 4 --host 127.0.0.1 --port 8083 --no-webui
+Environment=LLAMA_CACHE=/var/lib/llama-ask/cache
+StateDirectory=llama-ask
+StateDirectoryMode=0750
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=@MODELS@
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+LimitMEMLOCK=infinity
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

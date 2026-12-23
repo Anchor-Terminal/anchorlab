@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/Anchor-Terminal/anchorlab/agent"
+	"github.com/Anchor-Terminal/anchorlab/ask"
 	"github.com/Anchor-Terminal/anchorlab/bench"
 	"github.com/Anchor-Terminal/anchorlab/brain"
 	"github.com/Anchor-Terminal/anchorlab/cell"
@@ -888,6 +889,14 @@ func statsCmd(args []string) error {
 		// how many pictures it passed and refused, kept in the directory systemd gives this
 		// service (StateDirectory= in its unit) and in memory without one
 		sv.Counts = stats.OpenJudged(os.Getenv("STATE_DIRECTORY"), time.Now())
+	}
+	// the decision model: the site's questions about a text go to its server on this machine
+	if base := envOr("ANCHOR_LAB_ASK", "http://127.0.0.1:8083"); base != "off" && secret != nil {
+		if !judge.Local(base) {
+			return errors.New("ANCHOR_LAB_ASK: the decision model's server is on this machine, or off")
+		}
+		as := ask.Server{Base: base}
+		sv.Ask = &stats.Asking{Ask: as.Ask, State: as.State}
 	}
 	hs := &http.Server{Handler: sv, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 8 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

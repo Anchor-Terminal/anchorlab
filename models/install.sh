@@ -9,7 +9,8 @@
 # presets.ini in /etc/llama/models.ini and the unit in /etc/systemd/system/, and starts it. It
 # restarts a running llama-server only when one of those, or llama.cpp itself, changed: a restart
 # unloads the model, and deploy.sh runs this every time. It sets up the judge's own server too
-# (llama-judge.service), once the judge's model is downloaded.
+# (llama-judge.service), once the judge's model is downloaded, and the one for the decision model
+# the site asks (llama-ask.service), once that is.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # our own settings, when they're here (private/README.md); MODELS from the environment wins
@@ -40,6 +41,41 @@ reader=""
 if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && id "$SUDO_USER" >/dev/null 2>&1 && getent group systemd-journal >/dev/null; then
     id -nG "$SUDO_USER" | tr ' ' '\n' | grep -qx systemd-journal || reader="$SUDO_USER"
     usermod -a -G systemd-journal "$SUDO_USER"
+fi
+
+# The decision model the site asks (systemd/llama-ask.service): a server of its own on the GPU, set
+# up once its file is downloaded, and restarted only when its unit or llama.cpp changed. It goes
+# before the lab's server, which fits its models into what's left of the GPU: when this one is new
+# or changed, the lab's is stopped first so there's room, and started again below.
+ask_model="${ANCHOR_LAB_ASK_MODEL:-d3-flash}"
+ask_file="$(awk -v m="$ask_model" '$1 == m && $2 ~ /^decide\// { print $2 "/" $4; exit }' "$here/models.txt")"
+ask="not set up: $ask_model isn't downloaded and checked yet (models/fetch.sh $ask_model, then this again)"
+ask_have=0
+if [ -z "$ask_file" ]; then
+    ask="left as it was: ANCHOR_LAB_ASK_MODEL=$ask_model isn't a decision model in models.txt"
+elif [ -f "$MODELS/$ask_file" ] && [ -f "$MODELS/$ask_file.sha256" ]; then
+    ask_have=1; ask_changed="$llama_changed"
+    sed -e "s#@MODELS@#$MODELS#g" -e "s#@FILE@#$ask_file#g" -e "s#@MODEL@#$ask_model#g" "$here/../systemd/llama-ask.service" > /etc/systemd/system/llama-ask.service.new
+    if cmp -s /etc/systemd/system/llama-ask.service.new /etc/systemd/system/llama-ask.service; then
+        rm -f /etc/systemd/system/llama-ask.service.new
+    else
+        chown root:root /etc/systemd/system/llama-ask.service.new && chmod 0644 /etc/systemd/system/llama-ask.service.new
+        mv -f /etc/systemd/system/llama-ask.service.new /etc/systemd/system/llama-ask.service
+        ask_changed="${ask_changed:+$ask_changed, }its unit"
+    fi
+    systemctl daemon-reload
+    systemctl enable llama-ask.service
+    ask="unchanged, so left running"
+    if [ -n "$ask_changed" ] || ! systemctl is-active --quiet llama-ask.service; then
+        systemctl stop llama-server.service 2>/dev/null || true
+        systemctl restart llama-ask.service; ask="started${ask_changed:+ for $ask_changed}"
+        # its model in, two minutes at most, before anything else asks for the GPU
+        for _ in $(seq 1 60); do
+            [ "$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1:8083/health 2>/dev/null)" = 200 ] && break
+            [ "$(systemctl show -p ActiveState --value llama-ask.service)" != failed ] || break
+            sleep 2
+        done
+    fi
 fi
 
 install -d -o root -g llama -m 0750 /etc/llama
@@ -180,4 +216,18 @@ if [ "$have" = 1 ]; then
     esac
 fi
 echo "  try it: anchor-lab judge -scores some-picture.png"
+echo "the model the site asks (llama-ask.service, 127.0.0.1:8083): $ask"
+if [ "$ask_have" = 1 ]; then
+    # one question, the way the stats service puts them (ask.Server.Ask)
+    out="$(mktemp)"
+    code="$(curl -s -o "$out" -m 60 -w '%{http_code}' -H 'Content-Type: application/json' --data-binary '{"state":"turn my podcast episodes into text","questions":{"job":{"type":"noul","instructions":"Is the person asking for something to be done?"}}}' http://127.0.0.1:8083/v1/systemone 2>/dev/null || true)"
+    if [ "$code" = 200 ] && grep -q '"noul"' "$out"; then
+        echo "  it answers, with $ask_model"
+    else
+        echo "  it didn't answer a question: HTTP ${code:-000}. systemd says $(systemctl show -p ActiveState --value llama-ask.service) ($(systemctl show -p SubState --value llama-ask.service)). Its last lines:"
+        { journalctl -u llama-ask.service -n 20 --no-pager -o cat 2>/dev/null || true; } | sed 's/^/    /'
+        echo "  out of memory means a model of the lab's has the GPU: it tries again every 10 seconds. An argument it doesn't know means llama.cpp is old: ./deploy.sh -llama"
+    fi
+    rm -f "$out"
+fi
 [ -z "$reader" ] || echo "  added $reader to the systemd-journal group: log in again, and that needs no sudo"

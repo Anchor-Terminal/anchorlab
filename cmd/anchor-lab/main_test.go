@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,6 +113,66 @@ func TestTargetsFromAPI(t *testing.T) {
 	out.ReadFrom(r)
 	if err != nil || !strings.Contains(out.String(), `"company": "exa.ai"`) || !strings.Contains(out.String(), `"company": "10ml.com"`) {
 		t.Errorf("anchor-lab targets -from a file: %v\n%s", err, out.String())
+	}
+}
+
+// The site's listings come in pages, and the list is made from every one of them. A page from
+// another host isn't fetched, a site that changes halfway stops the run, and one saved page isn't
+// taken for the whole list.
+func TestTargetsAcrossPages(t *testing.T) {
+	old := pagePause
+	pagePause = 0
+	t.Cleanup(func() { pagePause = old })
+	row := func(slug string) string {
+		return fmt.Sprintf(`{"slug":%q,"name":"x","company":"x.example","live":{"mcpTools":{"url":"https://mcp.%s.example/mcp","status":"ok"}}}`, slug, slug)
+	}
+	next, version := "", "v1"
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/tools.json":
+			fmt.Fprintf(w, `{"version":"v1","page":1,"pages":3,"next":%q,"tools":[%s]}`, next, row("zeta"))
+		case "/2":
+			fmt.Fprintf(w, `{"version":%q,"page":2,"pages":3,"next":"%s/3","tools":[%s]}`, version, srv.URL, row("beta"))
+		case "/3":
+			fmt.Fprintf(w, `{"version":"v1","page":3,"pages":3,"tools":[%s]}`, row("alpha"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	from := srv.URL + "/api/v1/tools.json"
+	read := func() (string, error) {
+		r, done, err := openSource(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer done()
+		f, err := targets.FromPages(r, time.Now(), nextPage(from))
+		got := ""
+		for _, x := range f.Targets {
+			got += x.Slug + " "
+		}
+		return got, err
+	}
+	next = srv.URL + "/2"
+	if got, err := read(); err != nil || got != "alpha beta zeta " {
+		t.Errorf("three pages: %q, %v", got, err)
+	}
+	version = "v2"
+	if _, err := read(); err == nil || !strings.Contains(err.Error(), "changed while") {
+		t.Errorf("a site that changed halfway: %v", err)
+	}
+	next = "https://elsewhere.example/2"
+	if _, err := read(); err == nil || !strings.Contains(err.Error(), "isn't on") {
+		t.Errorf("a page on another host: %v", err)
+	}
+	next = srv.URL + "/4"
+	if _, err := read(); err == nil || !strings.Contains(err.Error(), "page 2") {
+		t.Errorf("a missing page: %v", err)
+	}
+	if _, err := targets.FromAPI(strings.NewReader(`{"page":1,"next":"https://x.example/2","tools":[`+row("a")+`]}`), time.Now()); err == nil {
+		t.Error("took one saved page for the whole list")
 	}
 }
 

@@ -812,6 +812,13 @@ small, they use the standard library only, and they treat everything above as da
   carried no credentials at all; a key we're given now comes in sealed (below). Reading the public API, not the site's files, means anyone can make the same
   list, and the box can make it itself: it's the internet, which the box can reach, and nothing of
   ours it would need a key for.
+- **It reads every page of the listings (24 December 2026).** The site closed the file with every
+  listing in it that day, and `/api/v1/tools.json` is the first 50 of some 2,700 with the address of the
+  page after. `targets.FromPages` follows `next` to the last page, on the host it started from and no
+  other. Every page carries the version of the whole list, and a run that meets two of them stops
+  and says to run it again, since a list made from half of each could miss a server. One saved page
+  is refused for the same reason. A site from before the pages, with every listing in one body, still
+  reads as it did.
 - **The list takes the plain APIs and the index too.** Asked on 7 December 2026 what an idle lab
   could do, and whether the hard set could take turns with the tests, Vlad: "can we also do in
   betewen the hard set, that we do only on the top 10 models on the asy set, can we also do http

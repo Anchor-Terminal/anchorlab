@@ -149,7 +149,8 @@ Building elsewhere and copying the binary over works too.
 ## The list of servers to test
 
 The lab tests the tools Anchor Terminal lists, and takes the list from Anchor Terminal's public
-API, the same `/api/v1/tools.json` and `/api/v1/indexed.json` anyone can read. In this order:
+API, the same `/api/v1/tools.json`, followed page by page to the last, and `/api/v1/indexed.json`
+anyone can read. In this order:
 
 1. Every reviewed listing whose hosted MCP server answered the site's own probe without a key (111
    on 17 November 2026, 147 on 7 December).
@@ -164,8 +165,8 @@ The MCP servers list their tools without an account; some then want a key to run
 we're given for one is sealed to the box (Keys, below).
 
 ```
-./anchor-lab targets > targets.json                   # from https://www.anchorterminal.com/api/v1/tools.json and indexed.json
-./anchor-lab targets -from tools.json -index indexed.json > targets.json  # from copies saved earlier
+./anchor-lab targets > targets.json                   # from https://www.anchorterminal.com/api/v1/tools.json, page by page, and indexed.json
+./anchor-lab targets -index indexed.json > targets.json  # with a copy of the index saved earlier
 ./anchor-lab targets -index "" > targets.json         # the reviewed listings only
 ```
 

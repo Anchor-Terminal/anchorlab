@@ -5,6 +5,7 @@
 package targets
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,7 +99,8 @@ func Load(path string) (f File, dropped int, err error) {
 	return f, dropped, nil
 }
 
-// API is where the list comes from by default.
+// API is where the list comes from by default: page 1 of the listings, which FromPages follows to
+// the last.
 const API = "https://www.anchorterminal.com/api/v1/tools.json"
 
 // IndexAPI is where the index comes from by default: the MCP servers and APIs the site lists from
@@ -110,10 +112,57 @@ const IndexAPI = "https://www.anchorterminal.com/api/v1/indexed.json"
 // API with an OpenAPI document that needs no key for at least some of it (auth none or mixed). The
 // MCP servers need no account of ours, so the lab tests them with no credentials at all. An API
 // marked mixed may answer most requests with a 401, which the result records as auth.
+//
+// The listings come in pages, and one page isn't the list: a body that names a page after it is
+// refused, for FromPages to read instead.
 func FromAPI(r io.Reader, now time.Time) (File, error) {
+	return FromPages(r, now, nil)
+}
+
+// maxPages is far more pages than the site has, so a wrong next can't go on for ever.
+const maxPages = 2000
+
+// errMoved is the site changing between two pages: each carries the version of the listings it was
+// cut from.
+var errMoved = errors.New("the site's listings changed while their pages were being read; run it again")
+
+// FromPages is FromAPI for a list that comes in pages, reading each page after the first from the
+// address the one before it names, with get.
+func FromPages(first io.Reader, now time.Time, get func(address string) ([]byte, error)) (File, error) {
+	f, next, version, err := onePage(first, now)
+	for n := 2; err == nil && next != ""; n++ {
+		if get == nil {
+			return f, fmt.Errorf("one page of the listings, with more at %s: give the address, not a saved page", next)
+		}
+		if n > maxPages {
+			return f, fmt.Errorf("over %d pages", maxPages)
+		}
+		b, e := get(next)
+		if e != nil {
+			return f, fmt.Errorf("page %d: %w", n, e)
+		}
+		var p File
+		var v string
+		if p, next, v, err = onePage(bytes.NewReader(b), now); err != nil {
+			return f, fmt.Errorf("page %d: %w", n, err)
+		}
+		if v != version {
+			return f, errMoved
+		}
+		f.Targets = append(f.Targets, p.Targets...)
+	}
+	sort.Slice(f.Targets, func(i, j int) bool { return f.Targets[i].Slug < f.Targets[j].Slug })
+	return f, err
+}
+
+// onePage is the targets in one page of the listings, the address of the page after it and the
+// version of the list it's from. A site from before the pages has every listing in the first.
+func onePage(r io.Reader, now time.Time) (File, string, string, error) {
 	f := File{V: Version, Made: now.UTC()}
 	var api struct {
-		Tools []struct {
+		Next    string `json:"next"`
+		Version string `json:"version"`
+		Tools   []struct {
 			Slug    string `json:"slug"`
 			Name    string `json:"name"`
 			Company string `json:"company"`
@@ -127,10 +176,10 @@ func FromAPI(r io.Reader, now time.Time) (File, error) {
 		} `json:"tools"`
 	}
 	if err := json.NewDecoder(r).Decode(&api); err != nil {
-		return f, fmt.Errorf("not the API's tools.json: %w", err)
+		return f, "", "", fmt.Errorf("not the API's tools.json: %w", err)
 	}
 	if len(api.Tools) == 0 {
-		return f, errors.New("the API listed no tools")
+		return f, "", "", errors.New("the API listed no tools")
 	}
 	for _, l := range api.Tools {
 		m := l.Live.MCPTools
@@ -151,8 +200,7 @@ func FromAPI(r io.Reader, now time.Time) (File, error) {
 			}
 		}
 	}
-	sort.Slice(f.Targets, func(i, j int) bool { return f.Targets[i].Slug < f.Targets[j].Slug })
-	return f, nil
+	return f, api.Next, api.Version, nil
 }
 
 // FromIndex makes a list from Anchor Terminal's /api/v1/indexed.json: every MCP server in the index

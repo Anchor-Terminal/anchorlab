@@ -26,6 +26,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -748,7 +749,7 @@ func syncCmd(args []string) error {
 
 func targetsCmd(args []string) error {
 	fs := flag.NewFlagSet("targets", flag.ExitOnError)
-	from := fs.String("from", targets.API, "Anchor Terminal's tools.json: its address, or a file saved from it")
+	from := fs.String("from", targets.API, "Anchor Terminal's tools.json, whose pages are followed to the last: its address, or a file with every listing in it")
 	index := fs.String("index", targets.IndexAPI, "Anchor Terminal's indexed.json, whose keyless MCP servers go after the reviewed listings: its address, a file saved from it, or empty for none")
 	inbox := fs.String("inbox", "", "write the list to <state>/inbox/targets.json, such as /var/lib/anchor-lab, instead of printing it")
 	fs.Parse(args)
@@ -756,7 +757,7 @@ func targetsCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	f, err := targets.FromAPI(r, time.Now())
+	f, err := targets.FromPages(r, time.Now(), nextPage(*from))
 	done()
 	if err != nil {
 		return err
@@ -795,6 +796,31 @@ func targetsCmd(args []string) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", " ")
 	return enc.Encode(f)
+}
+
+// pagePause keeps to the 10 requests a second the site allows an address.
+var pagePause = 150 * time.Millisecond
+
+// nextPage reads the pages after the first of a list fetched from an address, on that address's own
+// host and no other. It's nil for a file saved from the site, which has nowhere to go on from.
+func nextPage(from string) func(string) ([]byte, error) {
+	at, err := url.Parse(from)
+	if err != nil || at.Scheme != "https" && at.Scheme != "http" {
+		return nil
+	}
+	return func(next string) ([]byte, error) {
+		u, err := url.Parse(next)
+		if err != nil || u.Scheme != at.Scheme || u.Host != at.Host {
+			return nil, fmt.Errorf("%s isn't on %s", next, at.Host)
+		}
+		time.Sleep(pagePause)
+		r, done, err := openSource(next)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+		return io.ReadAll(r)
+	}
 }
 
 // openSource opens one of the site's lists: an https address, fetched with the lab's User-Agent, or

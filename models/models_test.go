@@ -60,6 +60,22 @@ func TestPresetNames(t *testing.T) {
 			t.Errorf("%s, a decision model: path %q, hash %q, or a preset that doesn't load that file", m, Path(m), File(m))
 		}
 	}
+	for _, m := range Decide() {
+		// and it has a second one, the same but for the processor
+		one, two := section(string(b), m), section(string(b), m+OnCPU)
+		if two != one+"ngl = 0\ndevice = none\nt = 8\n" || one == "" {
+			t.Errorf("%s on the processor isn't its preset with nothing on the GPU:\n%s", m, two)
+		}
+		if a, on := DecideOn(m); a != m || on != "gpu" {
+			t.Errorf("%s: %s on %s", m, a, on)
+		}
+		if a, on := DecideOn(m + OnCPU); a != m || on != "cpu" || !IsDecide(m+OnCPU) {
+			t.Errorf("%s%s: %s on %s", m, OnCPU, a, on)
+		}
+	}
+	if IsDecide(OnCPU) || IsDecide("qwen3.8-27b"+OnCPU) {
+		t.Error("a name with +cpu that isn't a decision model's was taken for one")
+	}
 	for m := range Sizes() {
 		if !sections[m] && m != Judge {
 			t.Errorf("%s is in models.txt with no preset", m)
@@ -88,4 +104,17 @@ func TestSamplingAndFile(t *testing.T) {
 	if f := File("qwen3.5-122b-a10b"); f != "690a72066b02b108ac46e196f5359beb20214da31b1d647549e73163b2106658" {
 		t.Errorf("file: %s", f)
 	}
+}
+
+// section is a preset's lines, up to the blank one or comment after it.
+func section(ini, name string) string {
+	_, rest, _ := strings.Cut(ini, "\n["+name+"]\n")
+	out := ""
+	for _, l := range strings.Split(rest, "\n") {
+		if l == "" || strings.HasPrefix(l, ";") || strings.HasPrefix(l, "[") {
+			break
+		}
+		out += l + "\n"
+	}
+	return out
 }

@@ -451,6 +451,9 @@ model comes back with the next test. In `models.txt` their folder, `decide/`, is
 the lab's list of models, and a bench, an evaluation or a retest with one is turned down. A
 `presets.ini` of your own in `private/` replaces the whole file, so it needs their sections too.
 
+Each has a second section, `<model>+cpu`: the same file with `ngl = 0`, `device = none` and eight threads,
+for a run on the processor (`anchor-lab decide -set ask -cpu`).
+
 Only `anchor-lab decide -here`, for the sample or a set of your own, loads one in a `llama-server` of
 its own, on `127.0.0.1:8082` and on the processor.
 

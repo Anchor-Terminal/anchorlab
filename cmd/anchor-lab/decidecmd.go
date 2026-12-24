@@ -42,10 +42,11 @@ type decideHead struct {
 
 // decideCmd puts decision models through a set of questions with known answers. Anchor Terminal's
 // own set is the lab's work: this asks the lab for it, and the harness runs it between tests, on
-// the GPU (decideQueued). Another set runs here only when -here says so, each model in a llama.cpp
+// the GPU, or on the processor with -cpu (decideQueued). Another set runs here only when -here says so, each model in a llama.cpp
 // server of its own on the processor, and a pause of the lab stops it too.
 //
 //	anchor-lab decide -set ask -model all                            asks the lab: Anchor Terminal's questions, every decision model that's here
+//	anchor-lab decide -set ask -cpu -model all                       the same, on the processor
 //	anchor-lab decide -here -model kev-0.8b                          the sample, on this machine's processor, now
 //	anchor-lab decide -here -set private/my-set.json -model all      a set of your own
 func decideCmd(args []string) error {
@@ -60,7 +61,12 @@ func decideCmd(args []string) error {
 	base := fs.String("url", "", "ask a server that's running on this machine already, with the one -model in it")
 	state := fs.String("state", defaultState, "the lab's state: a labelled set's scores are copied to <state>/decide/<set>/<model>.json, for the admin page")
 	here := fs.Bool("here", false, "run it in this terminal, on the processor, instead of asking the lab: the way to try the sample or a set of your own")
+	cpu := fs.Bool("cpu", false, "with -set ask: have the lab run it on the processor, which is loud and slower, for how long it takes there")
+	kept := fs.Bool("kept", false, "load nothing: the ask set's scores from the answers -here runs left in -out, for the admin page (deploy.sh does this)")
 	fs.Parse(args)
+	if *kept {
+		return keptCards(*out, *state)
+	}
 	b := decide.Sample
 	switch *setFile {
 	case "":
@@ -87,12 +93,16 @@ func decideCmd(args []string) error {
 		if *setFile != "ask" {
 			return errors.New("the lab runs -set ask, on the GPU. The sample or a set of your own runs in this terminal, on the processor: add -here (it's loud, and it takes " + strconv.Itoa(*threads) + " threads)")
 		}
+		where := "on the GPU"
 		for _, name := range names {
+			if *cpu {
+				name, where = name+models.OnCPU, "on the processor"
+			}
 			if err := journal.QueueDecide(*state, name); err != nil {
 				return fmt.Errorf("asking the lab to run %s: %w (is this user in the anchorlab group? install.sh adds the user who ran it)", name, err)
 			}
 		}
-		fmt.Printf("asked the lab to run %s: one at a time, on the GPU, after the test in progress\n", strings.Join(names, ", "))
+		fmt.Printf("asked the lab to run %s: one at a time, %s, after the test in progress\n", strings.Join(names, ", "), where)
 		fmt.Println("  watch it:   anchor-lab status")
 		fmt.Println("  the scores: the admin page's Lab tab, once each is done")
 		return nil
@@ -134,6 +144,65 @@ func decideCmd(args []string) error {
 		printReadings(cards)
 	}
 	return nil
+}
+
+// decideThreads is how many threads a model on the processor has: t in its +cpu preset.
+const decideThreads = 8
+
+// keptCards makes the cards of the ask set's runs in a terminal from the answers they left, and loads
+// nothing: each was on the processor, and its card was written over by the model's run on the GPU
+// while a model had one card. A run that didn't finish has no score, and a newer card is left.
+func keptCards(out, state string) error {
+	set, err := decide.Read(decide.Ask)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(decide.Ask)
+	for _, m := range models.Decide() {
+		path := filepath.Join(out, set.Name, m+".ndjson")
+		fi, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		at := fi.ModTime().UTC().Truncate(time.Second)
+		if c, ok := decide.ReadCard(state, set.Name, m, "cpu"); ok && !c.At.Before(at) {
+			continue
+		}
+		was, err := decideHeadOf(path)
+		if err != nil || was.Threads == 0 { // no threads is a run of somebody else's server (-url)
+			continue
+		}
+		head := decideHead{SetSum: hex.EncodeToString(sum[:]), Model: m, File: models.File(m), Threads: was.Threads}
+		done, _, err := decideDone(path, head)
+		if err != nil || len(done) < len(set.Cases) {
+			fmt.Printf("%s: its run on the processor didn't finish, or was of other questions, so it has no score\n", m)
+			continue
+		}
+		card, err := decideCard(set, m, done)
+		if err != nil {
+			return err
+		}
+		card.On, card.At = "cpu", at
+		if err := decide.WriteCard(state, *card); err != nil {
+			return err
+		}
+		fmt.Printf("%s: its scores on the processor are kept for the admin page\n", m)
+	}
+	return nil
+}
+
+// decideHeadOf is the first line of a file of answers.
+func decideHeadOf(path string) (h decideHead, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return h, err
+	}
+	defer f.Close()
+	line, err := bufio.NewReader(f).ReadBytes('\n')
+	if err != nil {
+		return h, err
+	}
+	return h, json.Unmarshal(line, &h)
 }
 
 // outsidePauses runs work whenever the lab isn't paused: a pause stops it within five seconds, with
@@ -236,9 +305,13 @@ func runDecide(ctx context.Context, state, modelURL, model string, tell func(don
 	if err != nil {
 		return err
 	}
+	base, on := models.DecideOn(model) // with +cpu it's kept on the processor, with answers and a card of its own
 	sum := sha256.Sum256(decide.Ask)
-	head := decideHead{V: decide.ResultVersion, Set: set.Name, SetSum: hex.EncodeToString(sum[:]), Model: model, File: models.File(model),
+	head := decideHead{V: decide.ResultVersion, Set: set.Name, SetSum: hex.EncodeToString(sum[:]), Model: model, File: models.File(base),
 		Harness: version, At: time.Now().UTC().Format(time.RFC3339)}
+	if on == "cpu" {
+		head.Threads = decideThreads
+	}
 	path := filepath.Join(decide.CardDir(state, set.Name), "answers", model+".ndjson")
 	// a finished run, or one of another set or build, is started again: whoever asked wants it run
 	if done, _, err := decideDone(path, head); err != nil || len(done) >= len(set.Cases) {
@@ -257,7 +330,7 @@ func runDecide(ctx context.Context, state, modelURL, model string, tell func(don
 	if err != nil {
 		return err
 	}
-	card.On = "gpu"
+	card.Model, card.On = base, on
 	return decide.WriteCard(state, *card)
 }
 
@@ -377,19 +450,13 @@ func decideOne(ctx context.Context, set *decide.Set, head decideHead, path strin
 			return nil, fmt.Errorf("%w (%d of %d are kept in %s, and the same command goes on from there)", err, len(done), len(set.Cases), path)
 		}
 	}
-	ms := make([]int64, 0, len(done))
-	for _, a := range done {
-		ms = append(ms, a.Ms)
-	}
-	sort.Slice(ms, func(i, j int) bool { return ms[i] < ms[j] })
+	ms := decideTimes(done)
 	fmt.Printf("%s on %s: %d cases, middle %d ms, slowest twentieth from %d ms, in %s\n", head.Model, set.Name, len(ms), ms[len(ms)/2], ms[len(ms)*19/20], path)
 	if set.Labelled() {
-		rd, err := set.Reading(done)
+		card, err := decideCard(set, head.Model, done)
 		if err != nil {
 			return nil, err
 		}
-		card := &decide.Card{V: decide.CardVersion, Set: set.Name, Model: head.Model, At: time.Now().UTC().Truncate(time.Second), Cases: len(done),
-			MsP50: ms[len(ms)/2], MsP95: ms[len(ms)*19/20], Lines: rd.Lines, Test: rd.Test}
 		printReading(card)
 		return card, nil
 	}
@@ -397,6 +464,27 @@ func decideOne(ctx context.Context, set *decide.Set, head decideHead, path strin
 		fmt.Printf("  %-14s %d of %d\n", s.Question, s.Right, s.Of)
 	}
 	return nil, nil
+}
+
+// decideTimes is how long each answer took, the quickest first.
+func decideTimes(done map[string]decide.Answer) []int64 {
+	ms := make([]int64, 0, len(done))
+	for _, a := range done {
+		ms = append(ms, a.Ms)
+	}
+	sort.Slice(ms, func(i, j int) bool { return ms[i] < ms[j] })
+	return ms
+}
+
+// decideCard is a finished run of a labelled set as a card, without what it ran on.
+func decideCard(set *decide.Set, model string, done map[string]decide.Answer) (*decide.Card, error) {
+	rd, err := set.Reading(done)
+	if err != nil {
+		return nil, err
+	}
+	ms := decideTimes(done)
+	return &decide.Card{V: decide.CardVersion, Set: set.Name, Model: model, At: time.Now().UTC().Truncate(time.Second), Cases: len(done),
+		MsP50: ms[len(ms)/2], MsP95: ms[len(ms)*19/20], Lines: rd.Lines, Test: rd.Test}, nil
 }
 
 // decideDone reads the answers a file has already. Answers to another set, or from another build of

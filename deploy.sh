@@ -31,6 +31,7 @@
 #      server each restarted only if something of its own changed
 #   8. sudo bash install.sh: the binary and the units, and the harness restarted
 #   9. the list of servers to test, fresh from Anchor Terminal's public API
+#      Then the decision models' scores from runs on the processor in a terminal, when private/ has any
 #  10. the pause lifted, if this deploy set it: one somebody set, before or during the deploy, stays
 #      until its own time. Then an evaluation goes on from its checkpoint, a retest with the servers it
 #      hadn't reached, and a bench from its start
@@ -341,6 +342,13 @@ main() {
         note "you aren't in the anchorlab group, which install.sh should have put you in, so there's no new list"
     elif ! watched asgroup "$lab" targets -inbox "$state"; then
         note "it didn't come, and the list the lab had stays"
+    fi
+
+    # a decision model's run on the processor, made in a terminal here, for the admin page: its scores
+    # come from the answers it left, and nothing is loaded (anchor-lab decide -kept)
+    if ingroup && [ -d private/decide/ask ]; then
+        say "the decision models on the processor"
+        watched asgroup "$lab" decide -kept -state "$state" || note "their scores couldn't be kept (above), and the rest goes on"
     fi
 
     # what's installed is what the next deploy compares with. The pause comes off in finish, however

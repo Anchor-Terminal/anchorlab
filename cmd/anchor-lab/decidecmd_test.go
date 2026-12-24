@@ -141,7 +141,7 @@ func TestDecideAsk(t *testing.T) {
 		}
 	}
 	// the copy for the admin page: the stats service reads it (stats.decideCards)
-	cb, err := os.ReadFile(filepath.Join(state, "decide", "ask", "d3-nano.json"))
+	cb, err := os.ReadFile(decide.CardFile(state, "ask", "d3-nano", ""))
 	var card decide.Card
 	if err != nil || json.Unmarshal(cb, &card) != nil || card.V != decide.CardVersion || card.Model != "d3-nano" || card.Cases < 150 || len(card.Test) != 15 {
 		t.Errorf("the card: %v %s", err, cb)
@@ -203,8 +203,7 @@ func askRouter(t *testing.T, at func(model string, n int)) (*httptest.Server, ma
 }
 
 func askCard(state, model string) (c decide.Card, ok bool) {
-	b, err := os.ReadFile(filepath.Join(state, "decide", "ask", model+".json"))
-	return c, err == nil && json.Unmarshal(b, &c) == nil
+	return decide.ReadCard(state, "ask", model, "gpu")
 }
 
 func labEvents(t *testing.T, state string) string {
@@ -377,5 +376,89 @@ func TestOutsidePauses(t *testing.T) {
 	failed := errors.New("out of memory")
 	if _, err := outsidePauses(context.Background(), state, func(context.Context) (*decide.Card, error) { return nil, failed }); err != failed {
 		t.Errorf("a failure of its own: %v", err)
+	}
+}
+
+// The same models on the processor: a run of its own through the harness, under its second name, with
+// answers and a card beside the GPU's.
+func TestDecideOnTheProcessor(t *testing.T) {
+	state, j := skipState(t)
+	dir := t.TempDir()
+	p := filepath.Join(dir, models.Path("d3-nano"))
+	os.MkdirAll(filepath.Dir(p), 0o700)
+	os.WriteFile(p, nil, 0o600)
+	args := []string{"-set", "ask", "-model", "d3-nano", "-models", dir, "-state", state, "-llama", "/nonexistent"}
+	for _, a := range [][]string{args, append(args, "-cpu")} {
+		if err := decideCmd(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m, _ := journal.DecideRequests(state); len(m) != 2 || m[0] != "d3-nano" || m[1] != "d3-nano+cpu" {
+		t.Fatalf("queued %q", m)
+	}
+	srv, asked := askRouter(t, nil)
+	decideQueued(context.Background(), j, state, srv.URL+"/v1")
+	if asked["d3-nano"] < 150 || asked["d3-nano"] != asked["d3-nano+cpu"] {
+		t.Errorf("asked %v", asked)
+	}
+	for _, on := range []string{"gpu", "cpu"} {
+		if c, ok := decide.ReadCard(state, "ask", "d3-nano", on); !ok || c.On != on || c.Model != "d3-nano" || c.Cases < 150 {
+			t.Errorf("the %s card: %v %+v", on, ok, c)
+		}
+	}
+}
+
+// The answers a run on the processor left in a terminal become a card, with nothing loaded: with the
+// time it ran, not over a newer one, and not from half a run or somebody else's server.
+func TestDecideKept(t *testing.T) {
+	state, j := skipState(t)
+	srv, _ := askRouter(t, nil)
+	journal.QueueDecide(state, "d3-nano")
+	decideQueued(context.Background(), j, state, srv.URL)
+	b, err := os.ReadFile(filepath.Join(state, "decide", "ask", "answers", "d3-nano.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir()
+	os.MkdirAll(filepath.Join(out, "ask"), 0o700)
+	put := func(m, body string) string {
+		p := filepath.Join(out, "ask", m+".ndjson")
+		body = strings.Replace(body, models.File("d3-nano"), models.File(m), 1)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cpu := strings.Replace(string(b), `"harness"`, `"threads":8,"harness"`, 1)
+	whole := put("d3-nano", cpu)
+	put("kev-4b", cpu[:len(cpu)/2])
+	put("d3-lite", string(b)) // no threads: a run with -url
+	ran := time.Date(2026, 12, 21, 18, 0, 0, 0, time.UTC)
+	os.Chtimes(whole, ran, ran)
+	kept := func() {
+		t.Helper()
+		if err := decideCmd([]string{"-kept", "-out", out, "-state", state, "-llama", "/nonexistent"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept()
+	if c, ok := decide.ReadCard(state, "ask", "d3-nano", "cpu"); !ok || !c.At.Equal(ran) || c.Cases < 150 || len(c.Test) != 15 {
+		t.Errorf("the card: %v %+v", ok, c)
+	}
+	if c, ok := askCard(state, "d3-nano"); !ok || c.On != "gpu" {
+		t.Errorf("the GPU's card went: %v %+v", ok, c)
+	}
+	for _, m := range []string{"kev-4b", "d3-lite"} {
+		if _, ok := decide.ReadCard(state, "ask", m, "cpu"); ok {
+			t.Errorf("%s got a card", m)
+		}
+	}
+	newer := decide.Card{V: decide.CardVersion, Set: "ask", Model: "d3-nano", On: "cpu", At: ran.Add(time.Hour), Cases: 1}
+	if err := decide.WriteCard(state, newer); err != nil {
+		t.Fatal(err)
+	}
+	kept()
+	if c, _ := decide.ReadCard(state, "ask", "d3-nano", "cpu"); c.Cases != 1 {
+		t.Error("an older run was put over a newer card")
 	}
 }

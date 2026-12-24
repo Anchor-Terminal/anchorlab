@@ -116,7 +116,7 @@ func decideCmd(args []string) error {
 				}
 				at, end, err := startDecider(ctx, *llama, filepath.Join(*dir, models.Path(name)), path+".log", *port, *threads)
 				return decide.Server{Base: at}, end, err
-			})
+			}, nil)
 		})
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
@@ -185,7 +185,9 @@ func decideQueued(ctx context.Context, j *journal.Journal, state, modelURL strin
 		}
 		j.Event("", "decide.start", map[string]any{"model": m})
 		wctx, cancel := skippable(ctx, state, m, since)
-		err := runDecide(wctx, state, modelURL, m)
+		err := runDecide(wctx, state, modelURL, m, func(done, of int) {
+			j.Event("", "decide.case", map[string]any{"model": m, "done": done, "of": of})
+		})
 		skipped := wasSkipped(ctx, wctx, err)
 		cancel(nil)
 		if skipped {
@@ -201,15 +203,32 @@ func decideQueued(ctx context.Context, j *journal.Journal, state, modelURL strin
 		os.Remove(files[i])
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "decide %s: %v\n", m, err)
-			j.Event("", "decide.failed", map[string]any{"model": m})
+			j.Event("", "decide.failed", map[string]any{"model": m, "why": decideWhy(err)})
 			continue
 		}
 		j.Event("", "decide.end", map[string]any{"model": m})
 	}
 }
 
+// decideWhy is why a run failed, a word from stats.DecideWhys: the error itself has the server's own
+// words in it, which stay on the box (the harness's log has them).
+func decideWhy(err error) string {
+	var slow interface{ Timeout() bool }
+	switch {
+	case errors.Is(err, decide.ErrOld):
+		return "old"
+	case errors.As(err, &slow) && slow.Timeout():
+		return "timeout"
+	case errors.Is(err, decide.ErrServer):
+		return "server"
+	}
+	return "other"
+}
+
 // runDecide is one decision model over the ask set, asked of the lab's model server, and its card.
-func runDecide(ctx context.Context, state, modelURL, model string) error {
+// tell hears how many questions are answered, of how many: once the model is loaded, with what an
+// earlier run kept, and after each answer.
+func runDecide(ctx context.Context, state, modelURL, model string, tell func(done, of int)) error {
 	if err := brain.Local(modelURL); err != nil {
 		return fmt.Errorf("-model-url: %w", err)
 	}
@@ -234,7 +253,7 @@ func runDecide(ctx context.Context, state, modelURL, model string) error {
 		warm.Client = &http.Client{Timeout: 10 * time.Minute}
 		_, err := warm.Ask(ctx, set.Cases[0].State, set.Questions)
 		return sv, func() {}, err
-	})
+	}, tell)
 	if err != nil {
 		return err
 	}
@@ -317,7 +336,10 @@ func decideModels(arg, dir string, running bool) ([]string, error) {
 // decideOne is one model over the set. What an earlier run answered is kept, and the model is only
 // loaded when there's something left to ask. A labelled set's reading comes back as a card, to be
 // put beside the other models' and kept for the admin page.
-func decideOne(ctx context.Context, set *decide.Set, head decideHead, path string, start func() (decide.Server, func(), error)) (*decide.Card, error) {
+func decideOne(ctx context.Context, set *decide.Set, head decideHead, path string, start func() (decide.Server, func(), error), tell func(done, of int)) (*decide.Card, error) {
+	if tell == nil {
+		tell = func(int, int) {}
+	}
 	done, fresh, err := decideDone(path, head)
 	if err != nil {
 		return nil, err
@@ -343,9 +365,14 @@ func decideOne(ctx context.Context, set *decide.Set, head decideHead, path strin
 			}
 		}
 		sv.Client = &http.Client{Timeout: 10 * time.Minute}
+		tell(len(done), len(set.Cases))
 		if err := set.Run(ctx, sv.Ask, done, func(a decide.Answer) error {
 			fmt.Fprintf(os.Stderr, "%s: %d of %d\n", head.Model, len(done)+1, len(set.Cases))
-			return enc.Encode(a)
+			if err := enc.Encode(a); err != nil {
+				return err
+			}
+			tell(len(done)+1, len(set.Cases))
+			return nil
 		}); err != nil {
 			return nil, fmt.Errorf("%w (%d of %d are kept in %s, and the same command goes on from there)", err, len(done), len(set.Cases), path)
 		}

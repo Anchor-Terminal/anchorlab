@@ -343,6 +343,56 @@ func TestDeciding(t *testing.T) {
 	}
 }
 
+// How far a decision run has got, from its events: of nothing while its model loads, then the
+// answers there are, where a run that goes on started from, and nothing once it ends. It isn't in
+// the queue while it runs, and a run that failed says why in a word from the list.
+func TestDecideProgress(t *testing.T) {
+	c, _ := fixture(t)
+	f, err := os.OpenFile(filepath.Join(c.State, "events", "2026-11-17.ndjson"), os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	add := func(lines ...string) Stats {
+		t.Helper()
+		for _, l := range lines {
+			f.WriteString(l + "\n")
+		}
+		return Collect(c)
+	}
+	journal.QueueDecide(c.State, "d3-nano")
+	journal.QueueDecide(c.State, "kev-4b")
+	s := add(`{"t":"2026-11-17T13:50:00Z","ev":"decide.start","model":"d3-nano"}`)
+	waits := func(s Stats) (out []string) {
+		for _, q := range s.Queue {
+			if q.Kind == "decide" {
+				out = append(out, q.Model)
+			}
+		}
+		return out
+	}
+	if s.Deciding != "d3-nano" || s.DecideProgress == nil || s.DecideProgress.Of != 0 || !reflect.DeepEqual(waits(s), []string{"kev-4b"}) {
+		t.Errorf("while it loads: %q %+v, waiting %q", s.Deciding, s.DecideProgress, waits(s))
+	}
+	s = add(`{"t":"2026-11-17T13:51:00Z","ev":"decide.case","model":"d3-nano","done":40,"of":167}`,
+		`{"t":"2026-11-17T13:51:02Z","ev":"decide.case","model":"d3-nano","done":41,"of":167}`,
+		`{"t":"2026-11-17T13:51:03Z","ev":"decide.case","model":"kev-4b","done":9,"of":167}`,
+		`{"t":"2026-11-17T13:51:04Z","ev":"decide.case","model":"d3-nano","done":200,"of":167}`)
+	at := func(sec int) time.Time { return time.Date(2026, 11, 17, 13, 51, sec, 0, time.UTC) }
+	if want := (&DecideProgress{Model: "d3-nano", Started: at(0), From: 40, Done: 41, Of: 167, LastEvent: at(2)}); !reflect.DeepEqual(s.DecideProgress, want) {
+		t.Errorf("part way: %+v, want %+v", s.DecideProgress, want)
+	}
+	s = add(`{"t":"2026-11-17T13:52:00Z","ev":"decide.failed","model":"d3-nano","why":"server"}`)
+	if s.Deciding != "" || s.DecideProgress != nil || s.Lately[0].How != "failed" || s.Lately[0].Why != "server" {
+		t.Errorf("after it failed: %q %+v %+v", s.Deciding, s.DecideProgress, s.Lately)
+	}
+	s = add(`{"t":"2026-11-17T13:53:00Z","ev":"decide.start","model":"kev-4b"}`,
+		`{"t":"2026-11-17T13:54:00Z","ev":"decide.failed","model":"kev-4b","why":"HTTP 500: <b>the server's words</b>"}`)
+	if s.Lately[0].Model != "kev-4b" || s.Lately[0].Why != "" {
+		t.Errorf("words that aren't from the list went out: %+v", s.Lately[0])
+	}
+}
+
 // How each evaluation ended: a restart while one runs is a stop, logged or not, and a stop isn't
 // a failure.
 func TestLately(t *testing.T) {

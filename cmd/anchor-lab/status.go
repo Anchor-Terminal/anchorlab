@@ -169,7 +169,11 @@ func printStatus(w io.Writer, s stats.Stats, n int, now time.Time) {
 	} else if s.Benching != "" {
 		fmt.Fprintf(w, "now      benching %s (anchor-lab bench -compare once it's done)\n", s.Benching)
 	} else if s.Deciding != "" {
-		fmt.Fprintf(w, "now      putting %s through the ask set (the admin page's Lab tab shows its scores once it's done)\n", s.Deciding)
+		at := "loading it"
+		if p := s.DecideProgress; p != nil && p.Of > 0 {
+			at = fmt.Sprintf("%d of %d questions", p.Done, p.Of)
+		}
+		fmt.Fprintf(w, "now      putting %s through the ask set, %s (the admin page's Lab tab shows its scores once it's done)\n", s.Deciding, at)
 	} else {
 		fmt.Fprintf(w, "now      idle\n")
 	}

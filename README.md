@@ -457,8 +457,8 @@ anchor-lab decide -set ask -model all                          # Anchor Terminal
 
 That asks the lab, like a bench: a request a model goes in the inbox, and the harness runs them one at
 a time, on the GPU, between tests. Nothing runs in your terminal, so you can close it. The Lab tab on
-the site's admin page has the same as a button. `anchor-lab status` says which is running and what
-waits. A pause (`anchor-lab pause`, or the Lab tab's) stops one within five seconds, and it goes on
+the site's admin page has the same as a button. Both it and `anchor-lab status` say which is running,
+how many of the questions it has answered and what waits. A pause (`anchor-lab pause`, or the Lab tab's) stops one within five seconds, and it goes on
 from the answers it kept; `anchor-lab skip -model <name>` drops it. Asking again for one that's done
 runs it again.
 

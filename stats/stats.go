@@ -741,6 +741,9 @@ type Server struct {
 	// Counts is the count of pictures judged (judged.go); nil, and it's kept in memory from the
 	// first picture on
 	Counts *JudgedLedger
+	// Ask puts the site's questions about a text to the decision model (ask.go); nil, and /v1/ask
+	// isn't there
+	Ask *Asking
 
 	mu      sync.Mutex
 	last    []byte
@@ -792,6 +795,10 @@ func (sv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/v1/judge" {
 		sv.judge(w, r)
+		return
+	}
+	if r.URL.Path == "/v1/ask" {
+		sv.ask(w, r)
 		return
 	}
 	if r.Method != http.MethodGet {

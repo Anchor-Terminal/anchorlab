@@ -1477,6 +1477,27 @@ small, they use the standard library only, and they treat everything above as da
     - *Not a second server on the processor,* as the judge has: it would sit loaded for a run a
       month, and the harness can't start one, since it runs with no right to.
 
+- **The lab answers questions about a text for the site (23 December 2026).** The site is to let a
+  person describe a job in their own words and answer with tools. Something has to read the words,
+  and a decision model reads them well (`anchor-lab decide -set ask`): it can only pick from the
+  options it's given, so nobody can talk it into saying anything. Quynh chose `d3-flash` from the
+  box's own scores. `nemotron-3.5-decision-8b` is within a question or two of it on most measures,
+  but takes over half as long again and splits one job into several far more often.
+  - *The box doesn't know the questions.* They come with the request, unlike the judge's, whose
+    policies are here. What the site asks, and what it does with the weights, is the site's own
+    affair and this repository is public. It also means a changed question needs no deploy here.
+  - *What goes back is still names and numbers.* The names are the site's own, checked against what
+    it sent, and the numbers are weights. The model server's own sentences are dropped, because one
+    about a request it won't take can quote the text.
+  - *A secret of its own, worked out from the command secret.* The part of the site that answers the
+    public will ask these questions, and it mustn't hold the secret that commands the lab. HMAC only
+    goes one way, so it gets the derived one, and nobody carries a second secret between machines.
+  - *A server of its own, on the GPU.* Through the router, each question would unload the model an
+    evaluation is using. On the processor it's many times slower and a person is waiting. The cost
+    is its memory, which the lab's largest models no longer have.
+  - *One at a time, three waiting.* More are told to come back at once. The site falls back to its
+    word search, which is better than a person waiting a minute.
+
 ## How it gets to the site
 
 Three steps. The first is built. The other two are designed here and built after a first

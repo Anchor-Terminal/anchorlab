@@ -81,12 +81,16 @@ func SignAnswer(secret []byte, unix int64, path string, body []byte) string {
 
 // signAnswer sets the signature headers on an answer, when there's a secret.
 func (sv *Server) signAnswer(w http.ResponseWriter, path string, body []byte) {
-	if len(sv.Secret) < 32 {
+	signWith(w, sv.Secret, path, body)
+}
+
+func signWith(w http.ResponseWriter, secret []byte, path string, body []byte) {
+	if len(secret) < 32 {
 		return
 	}
 	now := time.Now().Unix()
 	w.Header().Set("X-Anchor-Lab-Time", strconv.FormatInt(now, 10))
-	w.Header().Set("X-Anchor-Lab-Signature", SignAnswer(sv.Secret, now, path, body))
+	w.Header().Set("X-Anchor-Lab-Signature", SignAnswer(secret, now, path, body))
 }
 
 // sigEqual compares a signature sent with the one worked out, in constant time.

@@ -24,11 +24,12 @@
 #   3. ./build.sh: vet, the short tests and the binary, with the private bench set when
 #      private/settings.env names one
 #   4. with -llama: llama.cpp pulled and built in its checkout
-#   5. the model the lab uses, and the judge's: any of their files that's missing downloaded and
-#      checked (models/fetch.sh current, and shieldstral-1.0-3b)
+#   5. the model the lab uses, the judge's and the one the site asks: any of their files that's
+#      missing downloaded and checked (models/fetch.sh current, shieldstral-1.0-3b, and d3-flash or
+#      ANCHOR_LAB_ASK_MODEL)
 #   6. the lab paused, so what's in progress stops at a point it goes on from
-#   7. sudo bash models/install.sh: the presets and the units, with llama-server and the judge's
-#      server each restarted only if something of its own changed
+#   7. sudo bash models/install.sh: the presets and the units, with llama-server, the judge's
+#      server and the asked model's each restarted only if something of its own changed
 #   8. sudo bash install.sh: the binary and the units, and the harness restarted
 #   9. the list of servers to test, fresh from Anchor Terminal's public API
 #      Then the decision models' scores from runs on the processor in a terminal, when private/ has any
@@ -273,6 +274,13 @@ main() {
         :
     else
         note "it didn't download and check (above), and the rest goes on: the judge isn't set up until it does"
+    fi
+    # and the decision model the site asks about a text (MODELS.md, "The model the site asks")
+    say "the model the site asks"
+    if fetched "${ANCHOR_LAB_ASK_MODEL:-d3-flash}"; then
+        :
+    else
+        note "it didn't download and check (above), and the rest goes on: the site's questions get no answer until it does"
     fi
 
     if [ -z "$need" ] && [ "$(model_files)" != "$had" ]; then

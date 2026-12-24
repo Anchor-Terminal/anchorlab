@@ -363,6 +363,39 @@ any one picture. It's kept in one file of the stats service's own (`judged.json`
 directory systemd gives it), so it outlives a restart. A picture judged by hand with `anchor-lab
 judge` isn't counted: that asks the model's server itself.
 
+## Questions about a text
+
+The site also asks the box about something a person typed: `POST /v1/ask` takes a text (up to 4,000
+bytes) and up to 24 questions, each a choice between options the site names or a yes or no, and
+answers with the weight a decision model put on each option:
+
+```
+{"v":"anchor-lab-ask/1","id":"q-19c2","text":"turn my podcast episodes into text","questions":{
+  "kind":{"type":"choice","instructions":"What is this?","criteria":{"task":"A job to do","other":"Anything else"}},
+  "cost":{"type":"noul","instructions":"Does the person say the price matters?"}}}
+
+{"v":"anchor-lab-answer/1","id":"q-19c2","model":"d3-flash","ms":640,
+ "answers":{"kind":{"other":0.01,"task":0.99},"cost":{"yes":0.02}}}
+```
+
+The questions are the site's, and so is what it does with the weights. The model writes nothing, so
+an answer has only the site's own names in it, the model's name, and numbers. Where a yes starts
+differs by model, which is why the answer says which one it was.
+
+It's signed as a picture for the judge is, under a first line of its own (`anchor-lab-ask/1`), with
+a secret worked out from the command secret (`stats.AskSecret`: HMAC-SHA256 of
+`anchor-lab-ask-secret/1`, in hex). Whoever holds that one can ask and can't sign a command. The
+answer is signed with it too.
+
+The text is in memory while it's asked about. It's never written to a disk, and the log has the
+site's id, the model and the time. One request is answered at a time and three can wait, up to 20
+seconds. One too many, or one the model didn't answer, gets a 503 with the same `why` words the
+judge has. `GET /v1/ask` says whether the model is up (`state`: up, loading or down), which one
+last answered, and the latest request that got no answer.
+
+The model runs in a server of its own (`llama-ask.service`; MODELS.md, "The model the site asks").
+`ANCHOR_LAB_ASK=off` in `/etc/anchor-lab/env` turns the endpoint off.
+
 ```
 "judged":{"since":"2026-12-12T09:00:00Z","last":"2026-12-14T16:20:11Z","ok":41,"no":6,"failed":2,"ms":431000,
  "flags":{"code":1,"contact":4,"sexual":1},"days":[{"day":"2026-12-13","ok":18,"no":2,"failed":0},{"day":"2026-12-14","ok":23,"no":4,"failed":2}]}

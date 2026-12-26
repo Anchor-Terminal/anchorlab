@@ -426,6 +426,8 @@ lets only that address reach the port. The format is `anchor-lab-stats/1` (`stat
 The same service answers `GET /v1/results?after=N`: the result lines after line N of
 `results.ndjson`, at most 500, in the export format (`anchor-lab-export/1 <next N>` on the first
 line, then the lines as the harness wrote them). The site keeps N and asks for what came after.
+With `wait=S`, 50 at most, an answer with nothing to say is held for up to S seconds and goes out as
+soon as a line is written.
 
 ## Testing again
 

@@ -1001,6 +1001,14 @@ small, they use the standard library only, and they treat everything above as da
   first line, and F, stay the same for the life of the file. Without `v=2` the answer is version 1
   as before, so a site and a box can be updated in either order. The SSH `sync export` stays at
   version 1: nothing uses it.
+- **The site's question is held until there's a result (26 December 2026).** The site asked every five
+  minutes, so a result was up to five minutes old when it got there. With `wait=50` the box
+  holds its answer until a line is written, or for 50 seconds, and the site asks again. The other
+  way to have it at once is the box sending its results, which needs a key on the box that lets it into the
+  site, and the box runs strangers' code. Asked which, Vlad chose this one: "yes please do". A site
+  from before never sends `wait` and is answered at once, and a box from before ignores it, so
+  the two can be updated in either order. Four are held at most, and the file's size is looked at once a
+  second, so a held answer costs nothing.
 - **Testing again is a request in the inbox, like a bench.** `anchor-lab retest` names servers, or
   every one the model failed, or all of them, and a model. The harness runs it between two tests
   as its own user, so it needs no sudo. A slug that isn't on the target list is skipped, so a

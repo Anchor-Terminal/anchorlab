@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -745,6 +746,8 @@ type Server struct {
 	// isn't there
 	Ask *Asking
 
+	held atomic.Int32 // answers of /v1/results being held
+
 	mu      sync.Mutex
 	last    []byte
 	at      time.Time
@@ -850,11 +853,39 @@ func (sv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // ResultsPage is the most result lines one answer of /v1/results carries.
 const ResultsPage = 500
 
+const (
+	// ResultsWait is how many seconds an answer of /v1/results can be held for a line to come.
+	ResultsWait = 50
+	resultsHeld = 4 // answers held at once: the site asks for one, two while it's being replaced
+)
+
+// resultsLook is how often the results file is looked at while an answer is held.
+var resultsLook = time.Second
+
+func resultsSize(state string) int64 {
+	fi, err := os.Stat(filepath.Join(state, "results.ndjson"))
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
+}
+
+// nothingAfter is whether an export is its first line alone, saying the file ends at line after. A file
+// with fewer lines than that was started again, which the site is told at once.
+func nothingAfter(b []byte, after int) bool {
+	head, rest, _ := bytes.Cut(b, []byte("\n"))
+	f := bytes.Fields(head)
+	return len(rest) == 0 && len(f) > 1 && string(f[1]) == strconv.Itoa(after)
+}
+
 // results answers GET /v1/results?after=N with the result lines after line N, in the export format
 // (journal.Export): the lines as the harness wrote them, which are already only numbers and fixed
 // words, and which the site checks one field at a time all the same. The site keeps N and asks
 // for what came after it. With v=2 the first line names the file too (journal.ExportNamed), so the
 // site can tell a file started again from the one it was reading.
+//
+// With wait=S, up to ResultsWait seconds, and nothing after line N yet, the answer is held until there
+// is a line or the time is up, so the site has a result a second after it's written.
 func (sv *Server) results(w http.ResponseWriter, r *http.Request) {
 	after, err := strconv.Atoi(r.URL.Query().Get("after"))
 	if err != nil || after < 0 {
@@ -866,9 +897,42 @@ func (sv *Server) results(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("v") == "2" {
 		export = journal.ExportNamed // the site that asks for it gets the file named too
 	}
-	if err := export(sv.Config.State, after, ResultsPage, &buf); err != nil {
-		http.Error(w, "results", http.StatusInternalServerError)
-		return
+	wait := 0
+	if q := r.URL.Query().Get("wait"); q != "" {
+		if wait, err = strconv.Atoi(q); err != nil || wait < 0 || wait > ResultsWait {
+			http.Error(w, "wait: seconds, "+strconv.Itoa(ResultsWait)+" at most", http.StatusBadRequest)
+			return
+		}
+	}
+	if wait > 0 {
+		defer sv.held.Add(-1)
+		if sv.held.Add(1) > resultsHeld {
+			wait = 0 // enough are held already: this one is answered now
+		}
+		// the server ends every answer 20 seconds after its request came
+		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Duration(wait+20) * time.Second))
+	}
+	until := time.Now().Add(time.Duration(wait) * time.Second)
+	for {
+		size := resultsSize(sv.Config.State) // before it's read, so a line written meanwhile is seen as new
+		buf.Reset()
+		if err := export(sv.Config.State, after, ResultsPage, &buf); err != nil {
+			http.Error(w, "results", http.StatusInternalServerError)
+			return
+		}
+		if !nothingAfter(buf.Bytes(), after) {
+			break
+		}
+		for resultsSize(sv.Config.State) == size && time.Now().Before(until) {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(resultsLook):
+			}
+		}
+		if !time.Now().Before(until) {
+			break
+		}
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")

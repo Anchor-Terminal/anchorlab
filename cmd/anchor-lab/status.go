@@ -178,6 +178,11 @@ func printStatus(w io.Writer, s stats.Stats, n int, now time.Time) {
 		fmt.Fprintf(w, "now      idle\n")
 	}
 
+	if d := s.Daily; d != nil {
+		fmt.Fprintf(w, "daily    %s of %s checked in the last day, %d answered · %d of %s that worked before worked again · %d to test again for it · last %s\n",
+			thousands(int64(d.Checked)), plural(d.Servers, "server"), d.Answered, d.Worked, plural(d.Repeated, "call"), d.Changed, ago(now, d.Last))
+	}
+
 	if c := s.Current; c != nil && s.Progress != nil {
 		// a tool test runs between two questions only if something's wrong; say both
 		fmt.Fprintf(w, "         evaluating %s, %s\n", s.Progress.Model, progressLine(*s.Progress, now))

@@ -94,6 +94,14 @@ func TestExploreAnAPI(t *testing.T) {
 		!strings.Contains(model.heard[1], `"petId" is required`) {
 		t.Errorf("what the model was told:\n%s", strings.Join(model.heard, "\n-----\n"))
 	}
+	// the daily round reads the description and makes the GETs that worked again, and nothing else
+	sent = nil
+	if c, ok := Check(context.Background(), o, targets.Target{Slug: "pet-store-api", OpenAPI: srv.URL + "/openapi.json"}); !ok || c.Status != "ok" || c.Tools != 3 || c.Repeated != 2 || c.Worked != 2 || c.Changed {
+		t.Errorf("the API's check: %+v", c)
+	}
+	if strings.Join(sent, " ") != "/pets/rex /pets" {
+		t.Errorf("what the check sent: %v", sent)
+	}
 }
 
 // The model is told which kind of thing it's testing.

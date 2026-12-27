@@ -73,9 +73,11 @@ type Stats struct {
 	Slow []Slow `json:"slow,omitempty"`
 	// Queue is what's waiting in the inbox, in the order the harness takes it: retests, then
 	// benches, then decision runs, then evaluations
-	Queue   []Queued `json:"queue"`
-	Today   Today    `json:"today"`
-	Results int      `json:"results"` // lines in results.ndjson
+	Queue []Queued `json:"queue"`
+	Today Today    `json:"today"`
+	// Daily is how far the daily round has got, nil on a box that hasn't made a check
+	Daily   *Daily `json:"daily,omitempty"`
+	Results int    `json:"results"` // lines in results.ndjson
 	// Box is the box's public key, which the admin's browser seals a server's key to (package seal)
 	Box *Box `json:"box,omitempty"`
 	// Keys are the sealed keys waiting in the inbox: which listing, which box key, since when.
@@ -188,6 +190,19 @@ type Today struct {
 	Statuses     map[string]int `json:"statuses"` // connect results today: ok | auth | unreachable | refused | error
 }
 
+// Daily is the daily round: every server on the list, opened once a day with no model, and the calls
+// that worked in its last explore made again. All but Servers and APIs count the last 24 hours.
+type Daily struct {
+	Servers  int       `json:"servers"`  // servers on the list
+	APIs     int       `json:"apis"`     // of those, plain HTTP APIs, and the rest are MCP servers
+	Checked  int       `json:"checked"`  // of those, checked
+	Answered int       `json:"answered"` // opened and listed their tools; for an API, its description was read
+	Repeated int       `json:"repeated"` // calls made again
+	Worked   int       `json:"worked"`   // of those, worked again
+	Changed  int       `json:"changed"`  // servers the model tests again for it
+	Last     time.Time `json:"last"`
+}
+
 // Result is one finished run, cut down to what the admin page shows.
 type Result struct {
 	Run        string    `json:"run"`
@@ -292,6 +307,7 @@ func Collect(c Config) Stats {
 	}
 	if f, _, err := targets.Load(filepath.Join(c.State, "inbox", "targets.json")); err == nil {
 		s.Targets = len(f.Targets)
+		s.Daily = dailyRound(c.State, f.Targets, t)
 	}
 	finished := results(c.State, t, &s)
 	// an evaluation can run for days: the days before today, oldest first, for what the harness
@@ -348,6 +364,38 @@ func Collect(c Config) Stats {
 		s.ModelSizes = sizesOf(s.Models)
 	}
 	return s
+}
+
+// dailyRound counts the round's latest checks, for the servers on the list.
+func dailyRound(state string, list []targets.Target, t time.Time) *Daily {
+	checks := journal.Checks(state)
+	if len(checks) == 0 {
+		return nil
+	}
+	var d Daily
+	for _, x := range list {
+		d.Servers++
+		if x.OpenAPI != "" {
+			d.APIs++
+		}
+		c, ok := checks[x.Slug]
+		if !ok || c.At.After(t.Add(time.Minute)) || t.Sub(c.At) > 24*time.Hour {
+			continue
+		}
+		d.Checked++
+		if c.Status == "ok" {
+			d.Answered++
+		}
+		d.Repeated += c.Repeated
+		d.Worked += c.Worked
+		if c.Changed {
+			d.Changed++
+		}
+		if c.At.After(d.Last) {
+			d.Last = c.At.UTC()
+		}
+	}
+	return &d
 }
 
 type finishedRuns struct {
@@ -442,6 +490,9 @@ func events(state string, t time.Time, s *Stats, finished finishedRuns) {
 		var e event
 		if json.Unmarshal(sc.Bytes(), &e) != nil || e.T.IsZero() {
 			continue
+		}
+		if e.Ev == "check.end" {
+			continue // the daily round goes on beside the work, and Daily says how it stands
 		}
 		s.LastEvent = e.T.UTC()
 		switch e.Ev {

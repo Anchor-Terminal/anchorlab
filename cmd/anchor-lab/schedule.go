@@ -14,6 +14,7 @@ const (
 	againShort  = 24 * time.Hour     // something didn't answer: the site scores every try of the last 30 days, and a low score needs a second day
 	againFull   = 3 * 24 * time.Hour // every tool answered
 	againBroken = time.Hour          // the box failed under the test, so there's no result
+	againIdle   = 20 * time.Hour     // with nothing due, a server is tested early once its last test is this old
 )
 
 // found is what a test says about a server.
@@ -49,6 +50,7 @@ type lastTest struct {
 	ended  time.Time
 	found  found
 	agreed bool // foundNone, and so did the test before it, on another day
+	shut   bool // it didn't open at all
 }
 
 // schedule is when each server was last tested with each model, and what that found. Switching the
@@ -56,8 +58,9 @@ type lastTest struct {
 type schedule struct {
 	most   time.Duration // the longest a test stands
 	by     map[[2]string]lastTest
-	any    map[string]lastTest  // tests that ended before a model was asked, which stand for every model
-	broken map[string]time.Time // when the box last failed under a server's test
+	any    map[string]lastTest             // tests that ended before a model was asked, which stand for every model
+	broken map[string]time.Time            // when the box last failed under a server's test
+	check  func(slug string) journal.Check // its latest check in the daily round (daily.go), nil for none
 }
 
 func newSchedule(most time.Duration) *schedule {
@@ -67,7 +70,7 @@ func newSchedule(most time.Duration) *schedule {
 // note takes a result as it was written. A connection that went on to be explored says nothing: the
 // explore after it does.
 func (s *schedule) note(r journal.Result) {
-	t := lastTest{ended: r.Ended, found: whatFound(r)}
+	t := lastTest{ended: r.Ended, found: whatFound(r), shut: r.Task == "connect" && r.Status != "ok"}
 	follow := func(before lastTest) lastTest {
 		if t.found == foundNone && before.found == foundNone && !before.ended.IsZero() {
 			t.agreed = before.agreed || day(before.ended) != day(t.ended)
@@ -105,6 +108,13 @@ func (s *schedule) dueAt(t targets.Target, model string) time.Time {
 			stands = againFull
 		}
 		at = last.ended.Add(min(stands, s.most))
+		if s.check != nil {
+			// the daily round found something the last test didn't see: it's back, or a call that
+			// worked doesn't any more, or its tools changed
+			if c := s.check(t.Slug); c.At.After(last.ended) && c.At.Before(at) && (c.Changed || (last.shut && c.Status == "ok")) {
+				at = c.At
+			}
+		}
 	}
 	if b, ok := s.broken[t.Slug]; ok && b.Add(againBroken).After(at) {
 		at = b.Add(againBroken)
@@ -136,4 +146,30 @@ func (s *schedule) due(list []targets.Target, model string, now time.Time) []tar
 		out[i] = d[i].t
 	}
 	return out
+}
+
+// early is a server to test when none is due, so the lab doesn't sit idle: the one whose last test is
+// oldest, an MCP server before an API, and none tested in the last 20 hours. One that never answered
+// waits its week, since asking again changes nothing until the daily round finds it changed.
+func (s *schedule) early(list []targets.Target, model string, now time.Time) (targets.Target, bool) {
+	var best targets.Target
+	var bestAt time.Time
+	have := false
+	for _, t := range list {
+		last := s.by[[2]string{t.Slug, model}]
+		if a := s.any[t.Slug]; a.ended.After(last.ended) {
+			last = a
+		}
+		if last.ended.IsZero() || last.found == foundNone || last.found == foundNothing || now.Sub(last.ended) < againIdle {
+			continue
+		}
+		if b, ok := s.broken[t.Slug]; ok && now.Sub(b) < againBroken {
+			continue
+		}
+		api, bestAPI := t.OpenAPI != "", best.OpenAPI != ""
+		if !have || (bestAPI && !api) || (api == bestAPI && last.ended.Before(bestAt)) {
+			best, bestAt, have = t, last.ended, true
+		}
+	}
+	return best, have
 }

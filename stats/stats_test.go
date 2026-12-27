@@ -598,3 +598,30 @@ func TestDecideCards(t *testing.T) {
 		t.Errorf("with the older files: %s", got)
 	}
 }
+
+// The daily round's counts are of the servers on the list, in the last day, and a check isn't the lab's
+// work: the run in progress and the last event stay the model's.
+func TestDailyCounts(t *testing.T) {
+	c, now := fixture(t)
+	if s := Collect(c); s.Daily != nil {
+		t.Errorf("a box that has made no check says %+v", s.Daily)
+	}
+	before := Collect(c)
+	write(t, filepath.Join(c.State, "inbox", "targets.json"), `{"v":"anchor-lab-targets/1","targets":[{"slug":"a","name":"A","url":"https://a.example/mcp"},{"slug":"b","name":"B","url":"https://b.example/mcp"},{"slug":"c","name":"C","url":"https://c.example/mcp"},{"slug":"api","name":"API","url":"https://d.example","openapi":"https://d.example/openapi.json"}]}`)
+	journal.SaveChecks(c.State, map[string]journal.Check{
+		"a":    {At: now.Add(-time.Hour), Status: "ok", Tools: 4, Repeated: 3, Worked: 2, Changed: true},
+		"b":    {At: now.Add(-2 * time.Hour), Status: "unreachable"},
+		"c":    {At: now.Add(-25 * time.Hour), Status: "ok", Repeated: 9, Worked: 9},
+		"gone": {At: now.Add(-time.Hour), Status: "ok", Repeated: 9, Worked: 9},
+	})
+	f, _ := os.OpenFile(filepath.Join(c.State, "events", "2026-11-17.ndjson"), os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(`{"t":"2026-11-17T13:59:00Z","seq":12,"run":"","ev":"check.end","slug":"a","status":"ok"}` + "\n")
+	f.Close()
+	s := Collect(c)
+	if want := (Daily{Servers: 4, APIs: 1, Checked: 2, Answered: 1, Repeated: 3, Worked: 2, Changed: 1, Last: now.Add(-time.Hour)}); s.Daily == nil || *s.Daily != want {
+		t.Errorf("the round: %+v, want %+v", s.Daily, want)
+	}
+	if !s.LastEvent.Equal(before.LastEvent) || s.Current == nil || s.Current.Slug != "exa-mcp" || s.Today.Runs != 2 {
+		t.Errorf("a check changed what the lab is doing: last event %v, current %+v", s.LastEvent, s.Current)
+	}
+}

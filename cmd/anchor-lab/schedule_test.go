@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -72,5 +73,72 @@ func TestSchedule(t *testing.T) {
 	}
 	if d := s.due(list, "m", now.Add(time.Hour)); d[0].Slug != "new" || len(d) != 5 {
 		t.Errorf("an hour later the one the box failed under is due again: %v", d)
+	}
+}
+
+// A server whose last three tests found the same tools answering waits longer, as long as the daily
+// round has seen those calls work since.
+func TestScheduleSettled(t *testing.T) {
+	const week, days = 7 * 24 * time.Hour, 24 * time.Hour
+	t0 := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	// n tests a day apart of a server with the tools a, b and c, and which of them answered in each
+	tests := func(apart time.Duration, answered ...string) (out []journal.Result) {
+		for i, a := range answered {
+			r := journal.Result{Slug: "s", Task: "explore", Model: "m", Status: "ok", Ended: t0.Add(time.Duration(i) * apart), Tools: 3, ToolsOK: len(a), Calls: 9, Errors: 9 - 3*len(a)}
+			for _, name := range []string{"c", "a", "b"} { // in whatever order they were called
+				one := journal.ToolResult{Name: name, Calls: 3}
+				if strings.Contains(a, name) {
+					one.OK = 1 + i // how often says nothing, only that it did
+				}
+				r.PerTool = append(r.PerTool, one)
+			}
+			out = append(out, r)
+		}
+		return out
+	}
+	worked := journal.Check{Status: "ok", Tools: 3, Repeated: 2, Worked: 2}
+	for _, c := range []struct {
+		what  string
+		runs  []journal.Result
+		check journal.Check
+		early bool // the check was before the last test
+		index bool
+		want  time.Duration
+	}{
+		{"some answered, the same ones three times", tests(days, "ab", "ab", "ab"), worked, false, false, 3 * days},
+		{"twice", tests(days, "ab", "ab"), worked, false, false, days},
+		{"as many, but not the same ones", tests(days, "ab", "ab", "bc"), worked, false, false, days},
+		{"three times in one day", tests(time.Hour, "ab", "ab", "ab"), worked, false, false, days},
+		{"all answered three times", tests(3*days, "abc", "abc", "abc"), worked, false, false, week},
+		{"all answered twice", tests(3*days, "abc", "abc"), worked, false, false, 3 * days},
+		{"one more tool than before", tests(days, "ab", "ab", "ab", "abc"), worked, false, false, 3 * days},
+		{"none answered", tests(days, "", "", ""), worked, false, false, week},
+		{"no check at all", tests(days, "ab", "ab", "ab"), journal.Check{}, true, false, days},
+		{"no check since the last test", tests(days, "ab", "ab", "ab"), worked, true, false, days},
+		{"a check with no calls to make again", tests(days, "ab", "ab", "ab"), journal.Check{Status: "ok", Tools: 3}, false, false, days},
+		{"a check that couldn't open it", tests(days, "ab", "ab", "ab"), journal.Check{Status: "unreachable"}, false, false, days},
+		{"a check that found it changed", tests(days, "ab", "ab", "ab"), journal.Check{Status: "ok", Tools: 3, Repeated: 2, Worked: 1, Changed: true}, false, false, time.Hour},
+		{"one of the index's", tests(days, "ab", "ab", "ab"), worked, false, true, week},
+	} {
+		last := c.runs[len(c.runs)-1].Ended
+		s := newSchedule(week)
+		for _, r := range c.runs {
+			s.note(r)
+		}
+		if c.check.Status != "" {
+			c.check.At = last.Add(time.Hour)
+			if c.early {
+				c.check.At = last.Add(-time.Hour)
+			}
+		}
+		s.check = func(string) journal.Check { return c.check }
+		if got := s.dueAt(targets.Target{Slug: "s", Index: c.index}, "m").Sub(last); got != c.want {
+			t.Errorf("%s: due after %v, want %v", c.what, got, c.want)
+		}
+		// with no daily round, as often as ever
+		s.check = nil
+		if got := s.dueAt(targets.Target{Slug: "s"}, "m").Sub(last); c.want == 3*days && strings.Contains(c.what, "same ones") && got != days {
+			t.Errorf("%s, with no daily round: due after %v, want a day", c.what, got)
+		}
 	}
 }

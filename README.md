@@ -233,7 +233,7 @@ today's counts, the machine, and the latest results. The admin page's Lab tab sh
 anchor-lab status                                 # on the box: reads the state itself
 anchor-lab status -from http://<the box>:8790     # from the machine the box lets ask (the stats below)
 anchor-lab status -watch                          # again every 10 seconds, until Ctrl-C
-anchor-lab pause                                  # stop for 8 hours, within 5 seconds (-for 2h for another length, up to 24h)
+anchor-lab pause                                  # stop the model's work for 8 hours, within 5 seconds (-for 2h for another length, up to 24h); the daily round goes on
 anchor-lab pause -off                             # go on now
 anchor-lab skip -model granite-4.2-30b            # stop its evaluation or bench within 5 seconds, drop what's waiting for it, move on
 anchor-lab eval -model granite-4.2-30b -force     # evaluate a model the lab found too slow (over 10 minutes a question)

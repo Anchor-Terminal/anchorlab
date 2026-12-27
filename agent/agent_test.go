@@ -164,6 +164,10 @@ func TestExploreEndToEnd(t *testing.T) {
 			t.Errorf("no %s in the run's folder", name)
 		}
 	}
+	// and what worked is kept for the daily round, with the arguments that worked
+	if w, ok := journal.LoadWorks(state, "fake-mcp", srv.URL); !ok || len(w.Tools) != 3 || string(w.Tools["count"]) != `{"n":3}` || string(w.Tools["lookup"]) != `{"id":7}` || w.List == "" {
+		t.Errorf("what worked: %+v", w)
+	}
 	n, _ := journal.Results(state, 0, func(int, []byte, journal.Result) {})
 	if n != 2 {
 		t.Errorf("results.ndjson has %d lines, want 2", n)

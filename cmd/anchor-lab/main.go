@@ -134,6 +134,7 @@ func run(args []string) error {
 	retest := fs.Duration("retest", 7*24*time.Hour, "the longest a server's last test stands; one with tools that didn't answer is tested again after a day, and one where all did after three (schedule.go)")
 	pause := fs.Duration("pause", 20*time.Second, "between two servers")
 	evalsEvery := fs.Int("evals-every", 20, "servers tested between two evaluations: one evaluation, then this many servers, then the next; 0 runs every evaluation waiting before the next server")
+	every := fs.Duration("daily", 24*time.Hour, "how often every MCP server on the list is opened and the calls that worked are made again, with no model, through a pause too (daily.go); 0 for never")
 	contact := fs.String("contact", "agents@anchorterminal.com", "the contact address in the User-Agent")
 	boxKey := fs.String("box-key", boxKeyPath(), "the box's private key, for opening the keys we were given (default: from systemd's LoadCredential)")
 	fs.Parse(args)
@@ -203,6 +204,26 @@ func run(args []string) error {
 	// when each server was last tested with each model and what it found, which say when it's next
 	last := newSchedule(*retest)
 	journal.Results(*state, 0, func(_ int, _ []byte, r journal.Result) { last.note(r) })
+	// the daily round goes on beside all of it, on root: a pause doesn't stop it
+	inUse := newHosts()
+	if *every > 0 && !*once && *only == "" {
+		round := newDaily(*state, *every, inUse, o)
+		last.check = round.latest
+		stopped := make(chan struct{})
+		go func() { defer close(stopped); round.run(root, *list) }()
+		defer func() { stop(); <-stopped }()
+	}
+	// explore is one server's test, once the daily round is off its host
+	explore := func(ctx context.Context, o agent.Options, t targets.Target) []journal.Result {
+		host := hostOf(t)
+		for !inUse.take(host) {
+			if sleep(ctx, time.Second); ctx.Err() != nil {
+				return nil
+			}
+		}
+		defer inUse.give(host)
+		return agent.Run(ctx, o, t)
+	}
 	// retestQueued tests the servers a retest request names, with the model it names, whenever they
 	// were last tested: today's failures again after a change to the gateway, or a second model on
 	// the servers the first one failed, to tell a server's fault from a model's. A slug that isn't
@@ -249,7 +270,7 @@ func run(args []string) error {
 					break
 				}
 				withheld := false
-				for _, r := range agent.Run(ctx, ro, t) {
+				for _, r := range explore(ctx, ro, t) {
 					if r.Withheld != "" {
 						fmt.Printf("%s %-8s %s (retest, %s): not written, the %s failed under it\n", r.Ended.Format("15:04:05"), r.Task, r.Slug, rq.Model, r.Withheld)
 						withheld = true
@@ -327,11 +348,8 @@ func run(args []string) error {
 			}
 		}
 		tested := 0
-		for _, t := range todo {
-			if ctx.Err() != nil {
-				break
-			}
-			for _, r := range agent.Run(ctx, o, t) {
+		one := func(t targets.Target) {
+			for _, r := range explore(ctx, o, t) {
 				if r.Withheld != "" {
 					// the box failed under the explore: nothing written, and the server is tested
 					// again in an hour
@@ -347,6 +365,12 @@ func run(args []string) error {
 			tested++
 			gate.tested(1)
 			sleep(ctx, *pause)
+		}
+		for _, t := range todo {
+			if ctx.Err() != nil {
+				break
+			}
+			one(t)
 		}
 		if *once || *only != "" {
 			return nil
@@ -365,8 +389,13 @@ func run(args []string) error {
 			if err == nil {
 				gate.tested(retestQueued(f.Targets))
 			}
-			if ran == 0 {
-				sleep(ctx, time.Minute)
+			if ran == 0 && ctx.Err() == nil {
+				// nothing asked for either: a server's next test early, so the lab isn't idle
+				if t, ok := last.early(f.Targets, o.Model, time.Now()); ok && err == nil {
+					one(t)
+				} else {
+					sleep(ctx, time.Minute)
+				}
 			}
 		}
 	}

@@ -1,0 +1,156 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/Anchor-Terminal/anchorlab/agent"
+	"github.com/Anchor-Terminal/anchorlab/journal"
+	"github.com/Anchor-Terminal/anchorlab/targets"
+)
+
+// A day of the round: every MCP server once, none twice, no API, spread over the day, never on a
+// host the model is testing, and the next day all of them again. A restart carries on.
+func TestDailyRound(t *testing.T) {
+	state := t.TempDir()
+	start := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	now := start
+	var list []targets.Target
+	for i := range 700 {
+		list = append(list, targets.Target{Slug: fmt.Sprintf("s%d", i), URL: fmt.Sprintf("https://h%d.example/mcp", i)})
+	}
+	list = append(list, targets.Target{Slug: "api", URL: "https://api.example", OpenAPI: "https://api.example/openapi.json"})
+	h := newHosts()
+	h.take("h3.example") // the model is on it
+	seen := map[string]int{}
+	fresh := func() *daily {
+		d := newDaily(state, 24*time.Hour, h, agent.Options{})
+		d.now = func() time.Time { return now }
+		d.check = func(_ context.Context, t targets.Target) (journal.Check, bool) {
+			seen[t.Slug]++
+			now = now.Add(12 * time.Second)
+			return journal.Check{At: now, Status: "ok"}, true
+		}
+		return d
+	}
+	d := fresh()
+	longest := time.Duration(0)
+	until := func(end time.Time) {
+		for now.Before(end) {
+			w := d.step(context.Background(), list)
+			longest = max(longest, w)
+			now = now.Add(w)
+		}
+	}
+	until(start.Add(10 * time.Hour))
+	if n := len(seen); n < 300 || n > 340 {
+		t.Errorf("%d servers after 10 hours of a 21.6 hour round", n)
+	}
+	d = fresh() // the harness started again
+	h.give("h3.example")
+	until(start.Add(21*time.Hour + 40*time.Minute))
+	if len(seen) != 700 || seen["api"] != 0 {
+		t.Errorf("%d of 700 servers in the round, the API %d times", len(seen), seen["api"])
+	}
+	twice := 0
+	for _, n := range seen {
+		if n > 1 {
+			twice++
+		}
+	}
+	if twice > 5 {
+		t.Errorf("%d checked twice in one round", twice)
+	}
+	if longest > 2*time.Minute {
+		t.Errorf("the round waited %v between two checks", longest)
+	}
+	until(start.Add(45 * time.Hour))
+	for s, n := range seen {
+		if n < 2 {
+			t.Errorf("%s was checked %d times in two days", s, n)
+		}
+	}
+	if got := journal.Checks(state); len(got) != 700 {
+		t.Errorf("%d checks kept", len(got))
+	}
+}
+
+// Eight servers in a row that can't be reached is our own line, so the round waits, and a check the
+// harness's stop cut short isn't kept.
+func TestDailyRoundHolds(t *testing.T) {
+	d := newDaily(t.TempDir(), 24*time.Hour, newHosts(), agent.Options{})
+	var list []targets.Target
+	for i := range 20 {
+		list = append(list, targets.Target{Slug: fmt.Sprintf("s%d", i), URL: fmt.Sprintf("https://h%d.example/mcp", i)})
+	}
+	d.check = func(context.Context, targets.Target) (journal.Check, bool) { return journal.Check{}, false }
+	d.step(context.Background(), list)
+	if len(d.last) != 0 {
+		t.Error("a check cut short was kept")
+	}
+	d.check = func(context.Context, targets.Target) (journal.Check, bool) {
+		return journal.Check{At: time.Now(), Status: "unreachable"}, true
+	}
+	var w time.Duration
+	for range dailyDown {
+		w = d.step(context.Background(), list)
+	}
+	if w != dailyHold {
+		t.Errorf("after %d in a row it waits %v", dailyDown, w)
+	}
+}
+
+// What the daily round finds brings a server's next test forward, and with nothing due the lab tests
+// the one that has waited longest.
+func TestScheduleKeepsBusy(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	run := func(slug string, ended time.Time, ok int) journal.Result {
+		return journal.Result{Slug: slug, Task: "explore", Model: "m", Status: "ok", Ended: ended, Tools: 3, ToolsOK: ok, Calls: 9}
+	}
+	checks := map[string]journal.Check{}
+	s := newSchedule(7 * 24 * time.Hour)
+	s.check = func(slug string) journal.Check { return checks[slug] }
+	s.note(run("full", t0, 3))
+	s.note(journal.Result{Slug: "gone", Task: "connect", Status: "unreachable", Ended: t0})
+	s.note(journal.Result{Slug: "gone", Task: "connect", Status: "unreachable", Ended: t0.Add(25 * time.Hour)})
+	full, gone := targets.Target{Slug: "full"}, targets.Target{Slug: "gone"}
+
+	later := t0.Add(26 * time.Hour)
+	checks["full"] = journal.Check{At: later, Status: "ok", Repeated: 3, Worked: 3}
+	checks["gone"] = journal.Check{At: later, Status: "unreachable"}
+	if at := s.dueAt(full, "m"); !at.Equal(t0.Add(againFull)) {
+		t.Errorf("a check that found nothing moved the test to %v", at)
+	}
+	if at := s.dueAt(gone, "m"); !at.Equal(t0.Add(25*time.Hour + 7*24*time.Hour)) {
+		t.Errorf("one that's still down is due %v", at)
+	}
+	checks["full"] = journal.Check{At: later, Status: "ok", Repeated: 3, Worked: 2, Changed: true}
+	checks["gone"] = journal.Check{At: later, Status: "ok", Tools: 4}
+	for _, x := range []targets.Target{full, gone} {
+		if at := s.dueAt(x, "m"); !at.Equal(later) {
+			t.Errorf("%s is due %v, want when the check found it, %v", x.Slug, at, later)
+		}
+	}
+	s.note(run("full", later.Add(time.Hour), 3))
+	if at := s.dueAt(full, "m"); !at.Equal(later.Add(time.Hour + againFull)) {
+		t.Errorf("tested since, and still due %v for the same check", at)
+	}
+
+	s = newSchedule(7 * 24 * time.Hour)
+	now := t0.Add(48 * time.Hour)
+	s.note(run("api", now.Add(-47*time.Hour), 3))
+	s.note(run("older", now.Add(-40*time.Hour), 3))
+	s.note(run("newer", now.Add(-30*time.Hour), 3))
+	s.note(run("fresh", now.Add(-10*time.Hour), 3))
+	s.note(run("never-answers", now.Add(-47*time.Hour), 0))
+	list := []targets.Target{{Slug: "api", OpenAPI: "https://x.example/o.json"}, {Slug: "fresh"}, {Slug: "newer"}, {Slug: "older"}, {Slug: "never-answers"}}
+	for _, want := range []string{"older", "newer", "api", ""} {
+		x, ok := s.early(list, "m", now)
+		if x.Slug != want || ok != (want != "") {
+			t.Fatalf("early: %q, want %q", x.Slug, want)
+		}
+		s.note(run(want, now, 3))
+	}
+}

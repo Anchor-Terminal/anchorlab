@@ -1,0 +1,97 @@
+package journal
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// The daily round (DESIGN.md, "Every MCP server, every day"): each server opened once a day with no
+// model, and the calls that worked in its last explore made again. Two things are kept for it, and
+// neither leaves the box: what worked, in works/<slug>.json, and each server's latest check, in
+// daily.json, whose counts are in the stats.
+
+// Works is what a server's last explore got to answer: the arguments that worked, by tool. They're a
+// model's words, so they stay here and go nowhere but back to the same address.
+type Works struct {
+	URL   string                     `json:"url"`   // the address they worked at; another address gets none of them
+	Made  time.Time                  `json:"made"`  // when the explore ended
+	Tools map[string]json.RawMessage `json:"tools"` // empty when nothing answered
+	List  string                     `json:"list"`  // the tool list's fingerprint then
+}
+
+func worksFile(state, slug string) string {
+	return filepath.Join(state, "works", part(slug, "unknown")+".json")
+}
+
+// SaveWorks keeps what a server's explore got to answer, in place of what the one before it did.
+func SaveWorks(state, slug string, w Works) error { return writeWhole(worksFile(state, slug), w) }
+
+// LoadWorks is what a server's last explore got to answer at this address, and false for none.
+func LoadWorks(state, slug, url string) (Works, bool) {
+	var w Works
+	b, err := os.ReadFile(worksFile(state, slug))
+	if err != nil || json.Unmarshal(b, &w) != nil || w.URL != url {
+		return Works{}, false
+	}
+	return w, true
+}
+
+// SaveWorks keeps them in the journal's state.
+func (j *Journal) SaveWorks(slug string, w Works) error { return SaveWorks(j.dir, slug, w) }
+
+// LoadWorks reads them from the journal's state.
+func (j *Journal) LoadWorks(slug, url string) (Works, bool) { return LoadWorks(j.dir, slug, url) }
+
+// Check is a server's latest check. Counts and fixed words only.
+type Check struct {
+	At       time.Time `json:"at"`
+	Status   string    `json:"status"`   // as a connect's: ok | auth | unreachable | refused | error
+	Tools    int       `json:"tools"`    // listed
+	Repeated int       `json:"repeated"` // calls that worked in the last explore, made again
+	Worked   int       `json:"worked"`   // of those, the ones that worked now
+	// Changed says the model should look again: a call that worked doesn't any more, or the tool
+	// list isn't the one the last explore saw
+	Changed bool `json:"changed,omitempty"`
+}
+
+func checksFile(state string) string { return filepath.Join(state, "daily.json") }
+
+// Checks is each server's latest check, by slug, empty before the first round.
+func Checks(state string) map[string]Check {
+	m := map[string]Check{}
+	b, err := os.ReadFile(checksFile(state))
+	if err == nil {
+		json.Unmarshal(b, &m)
+	}
+	return m
+}
+
+// SaveChecks writes them.
+func SaveChecks(state string, m map[string]Check) error { return writeWhole(checksFile(state), m) }
+
+// writeWhole writes a file beside its place and moves it in, so a reader never sees half of one.
+func writeWhole(path string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(b, '\n'))
+	err = errors.Join(err, f.Chmod(0o640), f.Close())
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return err
+}

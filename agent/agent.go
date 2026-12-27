@@ -77,41 +77,12 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 	j.Event(run, "run.start", map[string]any{"slug": t.Slug, "company": t.Company, "url": t.URL, "harness": o.Version})
 	base := journal.Result{Run: run, Slug: t.Slug, Company: t.Company, Started: started, Harness: o.Version}
 
-	open := o.Open
-	if open == nil && t.OpenAPI != "" {
-		// a plain HTTP API: its operations are the tools, read from its own description
-		open = func(ctx context.Context, url, ua string, lim gateway.Limits) (*gateway.Session, []gateway.Tool, error) {
-			return gateway.OpenAPI(ctx, t.OpenAPI, url, ua, lim)
-		}
-	}
-	if open == nil {
-		open = gateway.Open
-		if o.Key != nil {
-			cred, err := o.Key(ctx, t)
-			switch {
-			case err != nil:
-				j.Event(run, "key.refused", map[string]any{"why": err.Error()})
-			case cred != nil:
-				j.Event(run, "key.used", map[string]any{"kind": map[bool]string{true: "header", false: "query"}[cred.Header != ""]})
-				base.Key = true
-				open = func(ctx context.Context, url, ua string, lim gateway.Limits) (*gateway.Session, []gateway.Tool, error) {
-					return gateway.OpenWithKey(ctx, url, ua, lim, cred)
-				}
-			}
-		}
-	}
-	sess, tools, err := open(ctx, t.URL, o.UserAgent, o.Limits)
+	sess, tools, keyed, err := o.open(ctx, run, t)
+	base.Key = keyed
 	connect := base
 	connect.Task, connect.Outcome = "connect", "none"
 	if err != nil {
-		connect.Status = "error"
-		var es *gateway.ErrStatus
-		if errors.As(err, &es) {
-			connect.Status = map[string]string{"auth": "auth", "unreachable": "unreachable", "timeout": "unreachable", "incomplete": "unreachable", "refused": "refused"}[es.Status]
-			if connect.Status == "" {
-				connect.Status = "error"
-			}
-		}
+		connect.Status = openStatus(err)
 		connect.Ended = o.now().UTC()
 		connect.WallMs = connect.Ended.Sub(started).Milliseconds()
 		j.Event(run, "connect.failed", map[string]any{"status": connect.Status, "why": err.Error()})
@@ -170,7 +141,59 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 	j.Event(run, "run.end", map[string]any{"outcome": ex.Outcome, "calls": ex.Calls, "errors": ex.Errors, "toolsOk": ex.ToolsOK, "toolsTried": ex.ToolsTried, "turns": ex.Turns, "p50Ms": ex.P50Ms,
 		"modelMs": ex.ModelMs, "promptTokens": ex.PromptTokens, "outputTokens": ex.OutputTokens, "cellMs": ex.CellMs, "wallMs": ex.WallMs, "unfit": unfit})
 	j.Result(ex)
+	if ctx.Err() == nil && o.Open == nil && t.OpenAPI == "" {
+		// what worked, for the daily round to try again (check.go)
+		if err := j.SaveWorks(t.Slug, works(t.URL, tools, sess.Calls(), ex.Ended)); err != nil {
+			j.Event(run, "works.failed", map[string]any{"why": err.Error()})
+		}
+	}
 	return append(out, ex)
+}
+
+// open connects to a server, with the key we were given for it when there's one. Which key, or why
+// not, goes in the run's events; a check has no run and says nothing.
+func (o Options) open(ctx context.Context, run string, t targets.Target) (sess *gateway.Session, tools []gateway.Tool, keyed bool, err error) {
+	say := func(ev string, fields map[string]any) {
+		if run != "" {
+			o.Journal.Event(run, ev, fields)
+		}
+	}
+	open := o.Open
+	if open == nil && t.OpenAPI != "" {
+		// a plain HTTP API: its operations are the tools, read from its own description
+		open = func(ctx context.Context, url, ua string, lim gateway.Limits) (*gateway.Session, []gateway.Tool, error) {
+			return gateway.OpenAPI(ctx, t.OpenAPI, url, ua, lim)
+		}
+	}
+	if open == nil {
+		open = gateway.Open
+		if o.Key != nil {
+			cred, err := o.Key(ctx, t)
+			switch {
+			case err != nil:
+				say("key.refused", map[string]any{"why": err.Error()})
+			case cred != nil:
+				say("key.used", map[string]any{"kind": map[bool]string{true: "header", false: "query"}[cred.Header != ""]})
+				keyed = true
+				open = func(ctx context.Context, url, ua string, lim gateway.Limits) (*gateway.Session, []gateway.Tool, error) {
+					return gateway.OpenWithKey(ctx, url, ua, lim, cred)
+				}
+			}
+		}
+	}
+	sess, tools, err = open(ctx, t.URL, o.UserAgent, o.Limits)
+	return sess, tools, keyed, err
+}
+
+// openStatus is a server that didn't open, as a Result's status.
+func openStatus(err error) string {
+	var es *gateway.ErrStatus
+	if errors.As(err, &es) {
+		if s := map[string]string{"auth": "auth", "unreachable": "unreachable", "timeout": "unreachable", "incomplete": "unreachable", "refused": "refused"}[es.Status]; s != "" {
+			return s
+		}
+	}
+	return "error"
 }
 
 // timedCalls is how many calls that worked a run aims for, so its latency counts on the site (which
@@ -182,12 +205,7 @@ const timedCalls = 5
 // tools that change nothing: never a change tool, not even in its dry run. It says how many calls
 // it made, and stops at the first that doesn't answer.
 func timeMore(ctx context.Context, sess *gateway.Session, tools []gateway.Tool) int {
-	reads := map[string]bool{}
-	for _, t := range tools {
-		if ok, _ := gateway.Callable(t); ok && !gateway.DryRun(t) {
-			reads[t.Name] = true
-		}
-	}
+	reads := readOnly(tools)
 	timed := 0
 	type again struct {
 		tool string

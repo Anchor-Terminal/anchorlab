@@ -156,7 +156,8 @@ type Call struct {
 	Left   int  // how many characters of the answer the program didn't get, when it was cut
 	// Args is the arguments the call was asked for with, as the program sent them. They stay in
 	// memory for the harness (the evaluation reads them to tell which listing a call was about)
-	// and are never written to an event or a result: they're a model's words.
+	// and are never written to an event or a result: they're a model's words. The ones that worked are
+	// kept in the state's works/, for the daily round to send to the same address (journal.Works).
 	Args json.RawMessage
 }
 

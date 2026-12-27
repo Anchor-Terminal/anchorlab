@@ -1,0 +1,141 @@
+package agent
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"sort"
+	"time"
+
+	"github.com/Anchor-Terminal/anchorlab/gateway"
+	"github.com/Anchor-Terminal/anchorlab/journal"
+	"github.com/Anchor-Terminal/anchorlab/targets"
+)
+
+const (
+	checkTools = 40              // calls one check repeats at most
+	checkArgs  = 8 << 10         // bytes of arguments kept for one tool
+	checkLimit = 3 * time.Minute // one check, everything included
+	checkAgain = 2 * time.Second // before a call that failed is tried once more
+)
+
+// works is what an explore got to answer: for each tool that changes nothing, the arguments of its
+// first call that worked. Never a change tool, not even in its dry run.
+func works(url string, tools []gateway.Tool, calls []gateway.Call, at time.Time) journal.Works {
+	w := journal.Works{URL: url, Made: at, Tools: map[string]json.RawMessage{}, List: fingerprint(tools)}
+	reads := readOnly(tools)
+	for _, c := range calls {
+		if c.Status != "ok" || !reads[c.Tool] || w.Tools[c.Tool] != nil || len(w.Tools) >= checkTools || len(c.Args) > checkArgs {
+			continue
+		}
+		args := c.Args
+		if len(args) == 0 {
+			args = json.RawMessage(`{}`)
+		}
+		w.Tools[c.Tool] = args
+	}
+	return w
+}
+
+// readOnly is the tools the lab may call for real.
+func readOnly(tools []gateway.Tool) map[string]bool {
+	reads := map[string]bool{}
+	for _, t := range tools {
+		if ok, _ := gateway.Callable(t); ok && !gateway.DryRun(t) {
+			reads[t.Name] = true
+		}
+	}
+	return reads
+}
+
+// fingerprint is a tool list's names and input schemas, whatever order the server gives them in. A
+// description that's reworded doesn't change it: nothing about calling the tool did.
+func fingerprint(tools []gateway.Tool) string {
+	var all []string
+	for _, t := range tools {
+		b, _ := json.Marshal([]string{t.Name, string(t.InputSchema)})
+		all = append(all, string(b))
+	}
+	sort.Strings(all)
+	b, _ := json.Marshal(all)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
+}
+
+// Check opens one MCP server with no model and makes the calls that worked in its last explore again
+// (DESIGN.md, "Every MCP server, every day"). ok is false when the check was cut short by the
+// harness stopping, and says nothing about the server.
+func Check(ctx context.Context, o Options, t targets.Target) (c journal.Check, ok bool) {
+	started := time.Now()
+	o.Limits.MaxCalls = 2 * checkTools // each call and one more try
+	run, cancel := context.WithTimeout(ctx, checkLimit)
+	defer cancel()
+	sess, tools, _, err := o.open(run, "", t)
+	if ctx.Err() != nil {
+		if err == nil {
+			sess.Close()
+		}
+		return c, false
+	}
+	if err != nil {
+		c = journal.Check{At: time.Now().UTC(), Status: openStatus(err)}
+	} else {
+		defer sess.Close()
+		c = journal.Check{Status: "ok", Tools: len(tools)}
+		if w, had := o.Journal.LoadWorks(t.Slug, t.URL); had {
+			c.Changed = w.List != fingerprint(tools)
+			repeat(run, sess, w, readOnly(tools), &c)
+		}
+		if ctx.Err() != nil {
+			return c, false
+		}
+		c.At = time.Now().UTC()
+	}
+	o.Journal.Event("", "check.end", map[string]any{"slug": t.Slug, "status": c.Status, "tools": c.Tools, "repeated": c.Repeated, "worked": c.Worked, "changed": c.Changed, "ms": time.Since(started).Milliseconds()})
+	return c, true
+}
+
+// repeat makes the calls that worked again, one at a time, each tried once more when it fails: one
+// bad answer isn't a tool that stopped working. A call the check's own time limit cut off, or one
+// that wasn't sent, isn't counted.
+func repeat(ctx context.Context, sess *gateway.Session, w journal.Works, reads map[string]bool, c *journal.Check) {
+	names := make([]string, 0, len(w.Tools))
+	for name := range w.Tools {
+		if reads[name] { // one that's gone, or changes something now, is the list's change to tell
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		worked, sent := false, false
+		for try := 0; try < 2 && !worked && ctx.Err() == nil; try++ {
+			if try > 0 {
+				wait(ctx, checkAgain)
+			}
+			r := sess.CallTool(ctx, name, w.Tools[name])
+			calls := sess.Calls()
+			worked = r.OK
+			sent = sent || gateway.Sent(calls[len(calls)-1].Status)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if !sent {
+			continue
+		}
+		c.Repeated++
+		if worked {
+			c.Worked++
+		} else {
+			c.Changed = true
+		}
+	}
+}
+
+func wait(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}

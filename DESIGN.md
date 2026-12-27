@@ -1014,6 +1014,32 @@ small, they use the standard library only, and they treat everything above as da
     API, if that's 20 hours ago or more. One that never answered still waits its week.
   - *Rejected:* a lighter test with the model for the round, since any use of the model is the heat the
     pause is there to stop.
+- **A server whose tests agree waits longer, and the night is for work (27 December 2026).** Vlad: "nice
+  now let's do a bit more with the lab, we don't need the pause anymore bacuse it is now in the utility
+  calused". The box isn't in a room anybody sleeps in, so nobody pauses it at night and it has 24 hours a
+  day. It had about 17 that week. That alone doesn't get round the list: the schedule above asked for some 290
+  tests a day of servers already tested, and a full day fits about 240. Played forward from that day's
+  results, the index's servers would still wait 15 days for a test that should come every 7.
+  - *What the tests were spent on.* 509 of the week's 1,174 went to reviewed servers where some tools answered,
+    each tested every day. After three tests in a row where the same tools answered, the next said the same
+    nine times in ten. From a server's fourth test on, a tool answered for the first time in 15 of 367.
+  - *So three that agree, on two days or more, make a server settled* (`settledAt`). One where some tools
+    answered is then tested every three days and not every day, and one where all did every seven and not
+    every three.
+  - *Only while the daily round vouches for it.* The round has to have opened the server since its last test,
+    made calls that worked again, and seen them all work with the same list of tools. Otherwise the
+    shorter wait stands, so a server tested before the harness kept its calls, or a box run with
+    `-daily 0`, is tested as often as before.
+  - *What the round can't see* is a tool that never worked being mended, since it only makes the calls that
+    did. That's found by the test three days on, or the same day when the company asks for a re-check.
+  - *Played forward with both,* at 240 tests a day, the index's servers wait 7 days, the reviewed ones 3.7
+    where it was 3.0, and nearly all of what's overdue is cleared in a week.
+  - *Two seconds between servers,* where it was 20 (`-pause`). The next server is somebody else's, so the
+    wait spared nobody, and it came to over an hour a day.
+  - *The pause command stays.* `deploy.sh` uses it to stop the work at a point it can go on from, and it's
+    the way to stop the box by hand. The site's button is gone.
+  - *Rejected:* a second test at the same time as the first. The model's server has one slot, with all of the
+    GPU's memory for one context, and what two would do to a test's times has to be measured on the box.
 - **An API's description is read from where it is (22 December 2026).** Of the 100 reviewed listings
   the lab had never explored, 88 were HTTP APIs whose description it couldn't use. A listing often
   gives GitHub's page about the file, which is HTML, so `github.com/.../blob/...` is read as the
@@ -1610,7 +1636,8 @@ real run, because the page should be shaped by what the results look like.
 | A program, and what's kept of its output | 256 KB, 64 KB | `maxSource`, `maxOutput` in `cell.go` |
 | A cell's memory, processes, life | 6 GB, 512, 7 min | `anchor-lab-cell@.service` |
 | A server's test stands for: some tools answered, all did, neither or the index's | 1 day, 3 days, 7 days | `againShort`, `againFull`, `-retest` |
-| Between two servers | 20 s | `-pause` |
+| The first two once the tests agree, and how many have to | 3 days, 7 days; 3 in a row, on two days or more | `settledAt`, `lastTest.settled` |
+| Between two servers | 2 s | `-pause` |
 | The daily round: every server once in, spread over, one check at most | 24 h, 21.6 h, 3 min | `-daily`, `dailyShare`, `checkLimit` |
 | Calls a check makes again, and the arguments kept for one | 40, 8 KB | `checkTools`, `checkArgs` in `agent/check.go` |
 | How old the list of servers gets before the round makes a new one | 20 h | `dailyList` |

@@ -433,7 +433,9 @@ soon as a line is written.
 
 A server is tested again after a day when some of its tools didn't answer, after three when all of
 them did, and after 7 days when nothing answered on two days or it's from the index (DESIGN.md, "A
-server is tested again by what its last test found"). Changing the model tests them all again. To test some again sooner, with
+server is tested again by what its last test found"). Once three tests in a row found the same tools
+answering, and the daily round has seen those calls work since, the first two become three days and
+seven ("A server whose tests agree waits longer"). Changing the model tests them all again. To test some again sooner, with
 the lab's model or another:
 
 ```

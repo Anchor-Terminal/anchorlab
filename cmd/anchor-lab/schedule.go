@@ -2,6 +2,7 @@ package main
 
 import (
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/Anchor-Terminal/anchorlab/journal"
@@ -15,6 +16,7 @@ const (
 	againFull   = 3 * 24 * time.Hour // every tool answered
 	againBroken = time.Hour          // the box failed under the test, so there's no result
 	againIdle   = 20 * time.Hour     // with nothing due, a server is tested early once its last test is this old
+	settledAt   = 3                  // tests in a row with the same tools answering, on two days or more, and the next says the same nine times in ten
 )
 
 // found is what a test says about a server.
@@ -51,6 +53,27 @@ type lastTest struct {
 	found  found
 	agreed bool // foundNone, and so did the test before it, on another day
 	shut   bool // it didn't open at all
+
+	answered string    // the tools that answered, by name
+	same     int       // tests in a row, this one included, that found the same tools answering
+	since    time.Time // when the first of those ended
+}
+
+// settled says the last few tests agree, so another one soon would only say it again.
+func (l lastTest) settled() bool {
+	return l.same >= settledAt && day(l.since) != day(l.ended)
+}
+
+// answeredBy is the names of the tools that answered, in order.
+func answeredBy(r journal.Result) string {
+	var names []string
+	for _, t := range r.PerTool {
+		if t.OK > 0 {
+			names = append(names, t.Name)
+		}
+	}
+	sort.Strings(names)
+	return strings.Join(names, "\n")
 }
 
 // schedule is when each server was last tested with each model, and what that found. Switching the
@@ -70,10 +93,14 @@ func newSchedule(most time.Duration) *schedule {
 // note takes a result as it was written. A connection that went on to be explored says nothing: the
 // explore after it does.
 func (s *schedule) note(r journal.Result) {
-	t := lastTest{ended: r.Ended, found: whatFound(r), shut: r.Task == "connect" && r.Status != "ok"}
+	t := lastTest{ended: r.Ended, found: whatFound(r), shut: r.Task == "connect" && r.Status != "ok",
+		answered: answeredBy(r), same: 1, since: r.Ended}
 	follow := func(before lastTest) lastTest {
 		if t.found == foundNone && before.found == foundNone && !before.ended.IsZero() {
 			t.agreed = before.agreed || day(before.ended) != day(t.ended)
+		}
+		if t.found == before.found && t.answered == before.answered && !before.ended.IsZero() {
+			t.same, t.since = before.same+1, before.since
 		}
 		return t
 	}
@@ -99,21 +126,28 @@ func (s *schedule) dueAt(t targets.Target, model string) time.Time {
 	}
 	var at time.Time
 	if !last.ended.IsZero() {
+		var c journal.Check
+		if s.check != nil {
+			c = s.check(t.Slug)
+		}
+		// the daily round has made the calls that worked again since, and they all still do
+		same := last.settled() && c.At.After(last.ended) && c.Status == "ok" && c.Repeated > 0 && !c.Changed
 		stands := s.most
 		switch {
 		case t.Index: // not reviewed, so no score waits on it
+		case last.found == foundSome && same:
+			stands = againFull
+		case last.found == foundAll && same:
 		case last.found == foundSome, last.found == foundNone && !last.agreed:
 			stands = againShort
 		case last.found == foundAll:
 			stands = againFull
 		}
 		at = last.ended.Add(min(stands, s.most))
-		if s.check != nil {
-			// the daily round found something the last test didn't see: it's back, or a call that
-			// worked doesn't any more, or its tools changed
-			if c := s.check(t.Slug); c.At.After(last.ended) && c.At.Before(at) && (c.Changed || (last.shut && c.Status == "ok")) {
-				at = c.At
-			}
+		// the daily round found something the last test didn't see: it's back, or a call that
+		// worked doesn't any more, or its tools changed
+		if c.At.After(last.ended) && c.At.Before(at) && (c.Changed || (last.shut && c.Status == "ok")) {
+			at = c.At
 		}
 	}
 	if b, ok := s.broken[t.Slug]; ok && b.Add(againBroken).After(at) {

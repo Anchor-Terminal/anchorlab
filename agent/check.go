@@ -63,8 +63,8 @@ func fingerprint(tools []gateway.Tool) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// Check opens one MCP server with no model and makes the calls that worked in its last explore again
-// (DESIGN.md, "Every MCP server, every day"). ok is false when the check was cut short by the
+// Check opens one server with no model (for a plain API, reads its description) and makes the calls that
+// worked in its last explore again (DESIGN.md, "Every server, every day"). ok is false when the check was cut short by the
 // harness stopping, and says nothing about the server.
 func Check(ctx context.Context, o Options, t targets.Target) (c journal.Check, ok bool) {
 	started := time.Now()
@@ -83,7 +83,7 @@ func Check(ctx context.Context, o Options, t targets.Target) (c journal.Check, o
 	} else {
 		defer sess.Close()
 		c = journal.Check{Status: "ok", Tools: len(tools)}
-		if w, had := o.Journal.LoadWorks(t.Slug, t.URL); had {
+		if w, had := o.Journal.LoadWorks(t.Slug, sess.URL); had { // for an API, the address its description gives
 			c.Changed = w.List != fingerprint(tools)
 			repeat(run, sess, w, readOnly(tools), &c)
 		}

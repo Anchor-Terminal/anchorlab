@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"sync"
 	"time"
@@ -11,8 +12,8 @@ import (
 	"github.com/Anchor-Terminal/anchorlab/targets"
 )
 
-// The daily round: every MCP server on the list is opened once a day, with no model, and the calls
-// that worked in its last explore are made again (DESIGN.md, "Every MCP server, every day"). It runs
+// The daily round: every MCP server and plain API on the list is opened once a day, with no model, and
+// the calls that worked in its last explore are made again (DESIGN.md, "Every server, every day"). It runs
 // beside the model's work and through a pause, which is for the heat of the GPU and this doesn't use
 // it. The checks are spread over the day, one at a time, so there's always one a minute or two away.
 const (
@@ -20,6 +21,8 @@ const (
 	dailyLeast = 2 * time.Second  // between two checks, however long the list
 	dailyDown  = 8                // servers in a row that couldn't be reached, which says it's our line
 	dailyHold  = 10 * time.Minute // and how long to wait then
+	dailyList  = 20 * time.Hour   // how old the list of servers gets before the round makes a new one
+	dailyRetry = time.Hour        // between two tries at that
 )
 
 // hosts keeps the round and the model's tests off the same host at the same time.
@@ -67,6 +70,10 @@ type daily struct {
 	check func(context.Context, targets.Target) (journal.Check, bool)
 	now   func() time.Time
 	wait  func(context.Context, time.Duration)
+	// list makes a new list of servers from the site, nil for a list given by hand, which stays
+	list  func() (targets.File, error)
+	event func(ev string, fields map[string]any)
+	tried time.Time // the last try at a new list
 
 	mu   sync.Mutex
 	last map[string]journal.Check
@@ -76,6 +83,7 @@ type daily struct {
 func newDaily(state string, every time.Duration, h *hosts, o agent.Options) *daily {
 	o.Brain, o.Model, o.Hold = nil, "", nil
 	return &daily{state: state, every: every, hosts: h, now: time.Now, wait: sleep, last: journal.Checks(state),
+		event: func(ev string, fields map[string]any) { o.Journal.Event("", ev, fields) },
 		check: func(ctx context.Context, t targets.Target) (journal.Check, bool) { return agent.Check(ctx, o, t) }}
 }
 
@@ -95,9 +103,6 @@ func (d *daily) next(list []targets.Target) (t targets.Target, due time.Time, n 
 	defer d.hosts.mu.Unlock()
 	have := false
 	for _, x := range list {
-		if x.OpenAPI != "" {
-			continue
-		}
 		n++
 		at := d.last[x.Slug].At
 		if !d.hosts.in[hostOf(x)] && (!have || at.Before(due)) {
@@ -154,10 +159,47 @@ func (d *daily) step(ctx context.Context, list []targets.Target) time.Duration {
 	return max(d.spread()/time.Duration(n)-d.now().Sub(start), dailyLeast)
 }
 
+// refresh makes a new list of servers once a day, so a listing added since the last deploy is tested
+// without waiting for the next one. A list under half as long as the one it would replace is the site
+// having a bad moment, and the old one stays.
+func (d *daily) refresh(ctx context.Context, had targets.File) {
+	if d.list == nil || d.now().Sub(had.Made) < dailyList || d.now().Sub(d.tried) < dailyRetry {
+		return
+	}
+	d.tried = d.now()
+	type made struct {
+		f   targets.File
+		err error
+	}
+	got := make(chan made, 1)
+	go func() {
+		f, err := d.list()
+		got <- made{f, err}
+	}()
+	select {
+	case <-ctx.Done(): // a stop doesn't wait for the site's pages
+	case m := <-got:
+		if m.err == nil && len(m.f.Targets) < len(had.Targets)/2 {
+			m.err = errors.New("the new list is under half as long as the one before")
+		}
+		if m.err == nil {
+			m.err = writeList(d.state, m.f)
+		}
+		if m.err != nil {
+			d.event("targets.failed", map[string]any{"why": m.err.Error()})
+			return
+		}
+		d.event("targets.made", map[string]any{"n": len(m.f.Targets), "before": len(had.Targets)})
+	}
+}
+
 // run goes round until the harness stops.
 func (d *daily) run(ctx context.Context, list string) {
 	for ctx.Err() == nil {
 		f, _, err := targets.Load(list)
+		if err == nil {
+			d.refresh(ctx, f)
+		}
 		if err != nil {
 			d.wait(ctx, time.Minute) // the main loop writes down why
 			continue

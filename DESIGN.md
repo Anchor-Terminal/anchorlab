@@ -973,7 +973,7 @@ small, they use the standard library only, and they treat everything above as da
   - *Rejected:* every server every day. It's 1,000 tests, four times what the box can do, and most
     of the calls would go to servers that want a key or have full marks. (With the model, that is: the
     next entry does it without.)
-- **Every MCP server, every day, without the model (27 December 2026).** Vlad: "can we have it always
+- **Every server, every day, without the model (27 December 2026).** Vlad: "can we have it always
   doung things, it's got times when it's not doping anything now, i want it to daily run though all the
   mcp!". The list had 758 MCP servers that day. A test with the model took 5.8 minutes on average that
   week, so all of them would be 73 hours of work a day. The quiet times weren't a queue that ran dry: 308 of the
@@ -985,8 +985,13 @@ small, they use the standard library only, and they treat everything above as da
     fails is tried once more. It never calls a tool that changes something, not even in a dry run.
   - *It goes on through a pause.* A pause is for the heat of the room at night, which is the GPU's, and
     a check is a few requests. `-daily 0` on `anchor-lab run` turns the round off.
+  - *The plain APIs too.* Vlad, the same evening: "and can we do the lab to test the apis as well?". The
+    model has tested them since 7 December, and the round takes the list's 392 like the MCP servers. A
+    check reads the API's description and makes the GETs that worked again, at the address they worked
+    at. That's 1,150 servers in all. The site lists 1,483 HTTP APIs: 436 have a description and need no key
+    for some of it, 431 have one and want a key, and 616 give none.
   - *Spread over the day.* One at a time, the server that has waited longest first, over 21.6 hours, so
-    about every 100 seconds at 758. A host the model is testing is passed over until it's done. Eight
+    about every 70 seconds at 1,150. A host the model is testing is passed over until it's done. Eight
     servers in a row that can't be reached is our own line, and the round waits ten minutes.
   - *What it finds decides what the model does next.* A call that worked and doesn't now, a tool list
     that changed, or a server that's back after it couldn't be opened, and the server is due with the
@@ -994,11 +999,14 @@ small, they use the standard library only, and they treat everything above as da
   - *It isn't a result.* No line goes in `results.ndjson`, so it moves no grade: the methodology scores
     what a model got a tool to do. The latest check of each server is in `daily.json` on the box, and the stats
     carry the counts (`daily`: servers, checked, answered, calls made again, how many worked, servers
-    changed). A line a check would be 750 a day in a file that's read whole for every stats answer.
+    changed). A line a check would be 1,150 a day in a file that's read whole for every stats answer.
   - *The arguments that worked stay on the box,* in `works/<slug>.json`, and are only sent to the address
     they worked at. They're a model's words, so they're in no event, result or stat. Up to 40 tools a
     server and 8 KB a tool. An explore replaces what the one before it left, so arguments that go stale (a date)
     are made again by the test the failure asks for.
+  - *The round makes its own list.* Once the list is 20 hours old it asks the site for a new one, as
+    `anchor-lab targets` does, so a listing is tested without waiting for a deploy. One under half as long
+    as the list it would replace isn't taken, and a list given by hand with `-targets` stays.
   - *It starts empty.* Explores from before this kept no arguments, so a server's check only opens
     it and lists its tools until the model has been round to it again.
   - *The model's lane doesn't wait for work either.* With nothing due and nothing asked for, it slept a
@@ -1603,8 +1611,9 @@ real run, because the page should be shaped by what the results look like.
 | A cell's memory, processes, life | 6 GB, 512, 7 min | `anchor-lab-cell@.service` |
 | A server's test stands for: some tools answered, all did, neither or the index's | 1 day, 3 days, 7 days | `againShort`, `againFull`, `-retest` |
 | Between two servers | 20 s | `-pause` |
-| The daily round: every MCP server once in, spread over, one check at most | 24 h, 21.6 h, 3 min | `-daily`, `dailyShare`, `checkLimit` |
+| The daily round: every server once in, spread over, one check at most | 24 h, 21.6 h, 3 min | `-daily`, `dailyShare`, `checkLimit` |
 | Calls a check makes again, and the arguments kept for one | 40, 8 KB | `checkTools`, `checkArgs` in `agent/check.go` |
+| How old the list of servers gets before the round makes a new one | 20 h | `dailyList` |
 | With nothing due, a server is tested early once its last test is | 20 h old | `againIdle` |
 | Targets from the listings alone, 14 November 2026 | 61 | `anchor-lab targets -data data` |
 | Bench cases: callable, traps, servers | 43, 7, 5 | `bench/cases.go`, version `anchor-lab-bench/1` |

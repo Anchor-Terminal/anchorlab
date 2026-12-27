@@ -190,12 +190,13 @@ type Today struct {
 	Statuses     map[string]int `json:"statuses"` // connect results today: ok | auth | unreachable | refused | error
 }
 
-// Daily is the daily round: every MCP server on the list, opened once a day with no model, and the
-// calls that worked in its last explore made again. All but Servers count the last 24 hours.
+// Daily is the daily round: every server on the list, opened once a day with no model, and the calls
+// that worked in its last explore made again. All but Servers and APIs count the last 24 hours.
 type Daily struct {
-	Servers  int       `json:"servers"`  // MCP servers on the list
+	Servers  int       `json:"servers"`  // servers on the list
+	APIs     int       `json:"apis"`     // of those, plain HTTP APIs, and the rest are MCP servers
 	Checked  int       `json:"checked"`  // of those, checked
-	Answered int       `json:"answered"` // opened and listed their tools
+	Answered int       `json:"answered"` // opened and listed their tools; for an API, its description was read
 	Repeated int       `json:"repeated"` // calls made again
 	Worked   int       `json:"worked"`   // of those, worked again
 	Changed  int       `json:"changed"`  // servers the model tests again for it
@@ -373,10 +374,10 @@ func dailyRound(state string, list []targets.Target, t time.Time) *Daily {
 	}
 	var d Daily
 	for _, x := range list {
-		if x.OpenAPI != "" {
-			continue
-		}
 		d.Servers++
+		if x.OpenAPI != "" {
+			d.APIs++
+		}
 		c, ok := checks[x.Slug]
 		if !ok || c.At.After(t.Add(time.Minute)) || t.Sub(c.At) > 24*time.Hour {
 			continue

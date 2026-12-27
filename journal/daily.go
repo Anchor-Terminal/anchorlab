@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// The daily round (DESIGN.md, "Every MCP server, every day"): each server opened once a day with no
+// The daily round (DESIGN.md, "Every server, every day"): each server opened once a day with no
 // model, and the calls that worked in its last explore made again. Two things are kept for it, and
 // neither leaves the box: what worked, in works/<slug>.json, and each server's latest check, in
 // daily.json, whose counts are in the stats.

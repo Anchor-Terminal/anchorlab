@@ -134,7 +134,7 @@ func run(args []string) error {
 	retest := fs.Duration("retest", 7*24*time.Hour, "the longest a server's last test stands; one with tools that didn't answer is tested again after a day, and one where all did after three (schedule.go)")
 	pause := fs.Duration("pause", 20*time.Second, "between two servers")
 	evalsEvery := fs.Int("evals-every", 20, "servers tested between two evaluations: one evaluation, then this many servers, then the next; 0 runs every evaluation waiting before the next server")
-	every := fs.Duration("daily", 24*time.Hour, "how often every MCP server on the list is opened and the calls that worked are made again, with no model, through a pause too (daily.go); 0 for never")
+	every := fs.Duration("daily", 24*time.Hour, "how often every server on the list is opened and the calls that worked are made again, with no model, through a pause too (daily.go); 0 for never")
 	contact := fs.String("contact", "agents@anchorterminal.com", "the contact address in the User-Agent")
 	boxKey := fs.String("box-key", boxKeyPath(), "the box's private key, for opening the keys we were given (default: from systemd's LoadCredential)")
 	fs.Parse(args)
@@ -209,6 +209,12 @@ func run(args []string) error {
 	if *every > 0 && !*once && *only == "" {
 		round := newDaily(*state, *every, inUse, o)
 		last.check = round.latest
+		if *list == filepath.Join(*state, "inbox", "targets.json") {
+			round.list = func() (targets.File, error) {
+				f, _, err := makeList(targets.API, targets.IndexAPI)
+				return f, err
+			}
+		}
 		stopped := make(chan struct{})
 		go func() { defer close(stopped); round.run(root, *list) }()
 		defer func() { stop(); <-stopped }()
@@ -783,27 +789,9 @@ func targetsCmd(args []string) error {
 	index := fs.String("index", targets.IndexAPI, "Anchor Terminal's indexed.json, whose keyless MCP servers go after the reviewed listings: its address, a file saved from it, or empty for none")
 	inbox := fs.String("inbox", "", "write the list to <state>/inbox/targets.json, such as /var/lib/anchor-lab, instead of printing it")
 	fs.Parse(args)
-	r, done, err := openSource(*from)
+	f, reviewed, err := makeList(*from, *index)
 	if err != nil {
 		return err
-	}
-	f, err := targets.FromPages(r, time.Now(), nextPage(*from))
-	done()
-	if err != nil {
-		return err
-	}
-	reviewed := len(f.Targets)
-	if *index != "" {
-		r, done, err := openSource(*index)
-		if err != nil {
-			return err
-		}
-		ix, err := targets.FromIndex(r, time.Now())
-		done()
-		if err != nil {
-			return err
-		}
-		f = targets.Merge(f, ix)
 	}
 	apis := 0
 	for _, t := range f.Targets {
@@ -813,11 +801,7 @@ func targetsCmd(args []string) error {
 	}
 	fmt.Fprintf(os.Stderr, "%d targets: %d from the reviewed listings (%d of them HTTP APIs), %d from the index\n", len(f.Targets), reviewed, apis, len(f.Targets)-reviewed)
 	if *inbox != "" {
-		b, err := json.MarshalIndent(f, "", " ")
-		if err != nil {
-			return err
-		}
-		if err := journal.WriteInbox(*inbox, "targets.json", append(b, '\n')); err != nil {
+		if err := writeList(*inbox, f); err != nil {
 			return fmt.Errorf("%w (is this user in the anchorlab group?)", err)
 		}
 		fmt.Fprintf(os.Stderr, "in %s; the harness takes it at its next pass\n", filepath.Join(*inbox, "inbox", "targets.json"))
@@ -826,6 +810,43 @@ func targetsCmd(args []string) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", " ")
 	return enc.Encode(f)
+}
+
+// makeList makes the list of servers from the site's listings and its index (none when index is
+// empty), and says how many are from the reviewed listings.
+func makeList(from, index string) (f targets.File, reviewed int, err error) {
+	r, done, err := openSource(from)
+	if err != nil {
+		return f, 0, err
+	}
+	f, err = targets.FromPages(r, time.Now(), nextPage(from))
+	done()
+	if err != nil {
+		return f, 0, err
+	}
+	reviewed = len(f.Targets)
+	if index != "" {
+		r, done, err := openSource(index)
+		if err != nil {
+			return f, 0, err
+		}
+		ix, err := targets.FromIndex(r, time.Now())
+		done()
+		if err != nil {
+			return f, 0, err
+		}
+		f = targets.Merge(f, ix)
+	}
+	return f, reviewed, nil
+}
+
+// writeList puts a list where the harness reads it, <state>/inbox/targets.json.
+func writeList(state string, f targets.File) error {
+	b, err := json.MarshalIndent(f, "", " ")
+	if err != nil {
+		return err
+	}
+	return journal.WriteInbox(state, "targets.json", append(b, '\n'))
 }
 
 // pagePause keeps to the 10 requests a second the site allows an address.

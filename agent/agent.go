@@ -141,9 +141,9 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 	j.Event(run, "run.end", map[string]any{"outcome": ex.Outcome, "calls": ex.Calls, "errors": ex.Errors, "toolsOk": ex.ToolsOK, "toolsTried": ex.ToolsTried, "turns": ex.Turns, "p50Ms": ex.P50Ms,
 		"modelMs": ex.ModelMs, "promptTokens": ex.PromptTokens, "outputTokens": ex.OutputTokens, "cellMs": ex.CellMs, "wallMs": ex.WallMs, "unfit": unfit})
 	j.Result(ex)
-	if ctx.Err() == nil && o.Open == nil && t.OpenAPI == "" {
+	if ctx.Err() == nil && o.Open == nil {
 		// what worked, for the daily round to try again (check.go)
-		if err := j.SaveWorks(t.Slug, works(t.URL, tools, sess.Calls(), ex.Ended)); err != nil {
+		if err := j.SaveWorks(t.Slug, works(sess.URL, tools, sess.Calls(), ex.Ended)); err != nil {
 			j.Event(run, "works.failed", map[string]any{"why": err.Error()})
 		}
 	}

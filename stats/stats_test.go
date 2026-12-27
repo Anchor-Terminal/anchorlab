@@ -618,7 +618,7 @@ func TestDailyCounts(t *testing.T) {
 	f.WriteString(`{"t":"2026-11-17T13:59:00Z","seq":12,"run":"","ev":"check.end","slug":"a","status":"ok"}` + "\n")
 	f.Close()
 	s := Collect(c)
-	if want := (Daily{Servers: 3, Checked: 2, Answered: 1, Repeated: 3, Worked: 2, Changed: 1, Last: now.Add(-time.Hour)}); s.Daily == nil || *s.Daily != want {
+	if want := (Daily{Servers: 4, APIs: 1, Checked: 2, Answered: 1, Repeated: 3, Worked: 2, Changed: 1, Last: now.Add(-time.Hour)}); s.Daily == nil || *s.Daily != want {
 		t.Errorf("the round: %+v, want %+v", s.Daily, want)
 	}
 	if !s.LastEvent.Equal(before.LastEvent) || s.Current == nil || s.Current.Slug != "exa-mcp" || s.Today.Runs != 2 {

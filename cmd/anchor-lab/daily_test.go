@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,14 +15,18 @@ import (
 	"github.com/Anchor-Terminal/anchorlab/targets"
 )
 
-// A day of the round: every MCP server once, none twice, no API, spread over the day, never on a
+// A day of the round: every server once, an API like the rest, none twice, spread over the day, never on a
 // host the model is testing, and the next day all of them again. A restart carries on.
 func TestDailyRound(t *testing.T) {
 	state := t.TempDir()
+	j, err := journal.Open(state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	start := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
 	now := start
 	var list []targets.Target
-	for i := range 700 {
+	for i := range 699 {
 		list = append(list, targets.Target{Slug: fmt.Sprintf("s%d", i), URL: fmt.Sprintf("https://h%d.example/mcp", i)})
 	}
 	list = append(list, targets.Target{Slug: "api", URL: "https://api.example", OpenAPI: "https://api.example/openapi.json"})
@@ -26,7 +34,7 @@ func TestDailyRound(t *testing.T) {
 	h.take("h3.example") // the model is on it
 	seen := map[string]int{}
 	fresh := func() *daily {
-		d := newDaily(state, 24*time.Hour, h, agent.Options{})
+		d := newDaily(state, 24*time.Hour, h, agent.Options{Journal: j})
 		d.now = func() time.Time { return now }
 		d.check = func(_ context.Context, t targets.Target) (journal.Check, bool) {
 			seen[t.Slug]++
@@ -51,7 +59,7 @@ func TestDailyRound(t *testing.T) {
 	d = fresh() // the harness started again
 	h.give("h3.example")
 	until(start.Add(21*time.Hour + 40*time.Minute))
-	if len(seen) != 700 || seen["api"] != 0 {
+	if len(seen) != 700 || seen["api"] != 1 {
 		t.Errorf("%d of 700 servers in the round, the API %d times", len(seen), seen["api"])
 	}
 	twice := 0
@@ -152,5 +160,55 @@ func TestScheduleKeepsBusy(t *testing.T) {
 			t.Fatalf("early: %q, want %q", x.Slug, want)
 		}
 		s.note(run(want, now, 3))
+	}
+}
+
+// The round makes itself a new list once a day, tries again in an hour when the site didn't answer, and
+// keeps the old one when the new one is far too short.
+func TestDailyList(t *testing.T) {
+	state := t.TempDir()
+	os.MkdirAll(filepath.Join(state, "inbox"), 0o755)
+	path := filepath.Join(state, "inbox", "targets.json")
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	file := func(n int, made time.Time) targets.File {
+		f := targets.File{V: targets.Version, Made: made}
+		for i := range n {
+			f.Targets = append(f.Targets, targets.Target{Slug: fmt.Sprintf("s%d", i), Name: "S", URL: fmt.Sprintf("https://h%d.example/mcp", i)})
+		}
+		return f
+	}
+	if err := writeList(state, file(10, now.Add(-19*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	asked, next, fail := 0, 12, error(nil)
+	d := newDaily(state, 24*time.Hour, newHosts(), agent.Options{})
+	d.now = func() time.Time { return now }
+	var events []string
+	d.event = func(ev string, _ map[string]any) { events = append(events, ev) }
+	d.list = func() (targets.File, error) { asked++; return file(next, now), fail }
+	step := func(wantAsked, wantLen int) {
+		t.Helper()
+		f, _, err := targets.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.refresh(context.Background(), f)
+		if f, _, err = targets.Load(path); err != nil || asked != wantAsked || len(f.Targets) != wantLen {
+			t.Errorf("asked %d times, want %d; the list has %d, want %d (%v)", asked, wantAsked, len(f.Targets), wantLen, err)
+		}
+	}
+	step(0, 10) // 19 hours old
+	now, fail = now.Add(2*time.Hour), errors.New("the site is away")
+	step(1, 10)
+	step(1, 10) // not again within the hour
+	now, fail = now.Add(time.Hour), nil
+	next = 3
+	step(2, 10) // far too short
+	now, next = now.Add(time.Hour), 12
+	step(3, 12)
+	now = now.Add(time.Hour)
+	step(3, 12)
+	if got := strings.Join(events, " "); got != "targets.failed targets.failed targets.made" {
+		t.Errorf("events: %s", got)
 	}
 }

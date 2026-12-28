@@ -76,24 +76,46 @@ func keyOpener(state string, box *ecdh.PrivateKey, ua string, lim gateway.Limits
 		if json.Unmarshal(b, &x) != nil {
 			return nil, errors.New("the sealed key isn't one")
 		}
-		s, err := seal.Open(box, x, t.Slug, t.URL)
+		// an MCP server's key is for the address on the list. An API's address is in its description,
+		// so its key opens for the address it was sealed to, and the gateway sends it there or not at all
+		at, only := t.URL, ""
+		if t.OpenAPI != "" {
+			at, only = x.Origin, x.Origin
+		}
+		s, err := seal.Open(box, x, t.Slug, at)
 		if err != nil {
 			return nil, fmt.Errorf("the sealed key doesn't open for this server: %w", err)
 		}
 		switch s.Kind {
 		case "header":
-			return &gateway.Credential{Header: s.Name, Value: s.Prefix + s.Value}, nil
+			return &gateway.Credential{Header: s.Name, Value: s.Prefix + s.Value, Origin: only}, nil
 		case "query":
-			return &gateway.Credential{Query: s.Name, Value: s.Value}, nil
+			return &gateway.Credential{Query: s.Name, Value: s.Value, Origin: only}, nil
 		case "oauth-client":
 			c, err := gateway.ClientToken(ctx, s.TokenURL, s.ClientID, s.ClientSecret, s.Scope, ua, lim)
 			if err != nil {
 				return nil, fmt.Errorf("no token for the OAuth client: %w", err)
 			}
+			c.Origin = only
 			return c, nil
 		}
 		return nil, errors.New("a kind of key the gateway doesn't send")
 	}
+}
+
+// keysHeld is the listings there's a sealed key for, each with the origin it's sealed to, for the
+// list of targets (targets.FromPages). A key that can't be read or isn't one is left out.
+func keysHeld(state string) map[string]string {
+	held := map[string]string{}
+	paths, _ := filepath.Glob(journal.KeyFile(state, "*"))
+	for _, p := range paths {
+		b, err := readSmall(p, 32<<10)
+		var x seal.Sealed
+		if err == nil && json.Unmarshal(b, &x) == nil && x.Check() == nil && journal.KeyFile(state, x.Slug) == p {
+			held[x.Slug] = x.Origin
+		}
+	}
+	return held
 }
 
 func readSmall(path string, max int64) ([]byte, error) {

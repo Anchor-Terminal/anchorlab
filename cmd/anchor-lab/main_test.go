@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Anchor-Terminal/anchorlab/journal"
+	"github.com/Anchor-Terminal/anchorlab/seal"
 	"github.com/Anchor-Terminal/anchorlab/targets"
 )
 
@@ -148,7 +149,7 @@ func TestTargetsAcrossPages(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer done()
-		f, err := targets.FromPages(r, time.Now(), nextPage(from))
+		f, err := targets.FromPages(r, time.Now(), nextPage(from), nil)
 		got := ""
 		for _, x := range f.Targets {
 			got += x.Slug + " "
@@ -308,5 +309,46 @@ func TestTargetsFromIndex(t *testing.T) {
 	}
 	if _, err := targets.FromIndex(strings.NewReader(`{"listings":[]}`), time.Now()); err == nil {
 		t.Error("took an empty index")
+	}
+}
+
+// A listing that needs a key for everything is tested once the box holds one for it: at its MCP server
+// when the key is for that address, and otherwise by its API's description.
+func TestTargetsWithKeys(t *testing.T) {
+	state := t.TempDir()
+	os.MkdirAll(filepath.Join(state, "inbox", "keys"), 0o770)
+	k, _ := seal.NewKey()
+	keep := func(slug, at string) {
+		x, err := seal.Seal(k.PublicKey(), slug, at, seal.Secret{Kind: "header", Name: "X-Api-Key", Value: "abc123"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(x)
+		os.WriteFile(journal.KeyFile(state, slug), b, 0o640)
+	}
+	keep("both", "https://mcp.both.example/mcp")
+	keep("api", "https://api.example/v1")
+	keep("moved", "https://old.example/mcp")
+	os.WriteFile(journal.KeyFile(state, "junk"), []byte("{}"), 0o640)
+	held := keysHeld(state)
+	if len(held) != 3 || held["both"] != "https://mcp.both.example" {
+		t.Fatalf("held: %v", held)
+	}
+	const api = `{"tools":[
+		{"slug":"both","name":"Both","kind":"http-api","auth":"api-key","openapi":"https://docs.both.example/o.json","live":{"mcpTools":{"status":"auth","url":"https://mcp.both.example/mcp"}}},
+		{"slug":"api","name":"API","kind":"http-api","auth":"oauth","openapi":"https://docs.example/o.json","live":{"mcpTools":{"status":"auth","url":"https://mcp.example/mcp"}}},
+		{"slug":"moved","name":"Moved","kind":"mcp","live":{"mcpTools":{"status":"auth","url":"https://new.example/mcp"}}},
+		{"slug":"junk","name":"Junk","kind":"http-api","auth":"api-key","openapi":"https://junk.example/o.json"},
+		{"slug":"none","name":"None","kind":"http-api","auth":"api-key","openapi":"https://none.example/o.json"}]}`
+	f, err := targets.FromPages(strings.NewReader(api), time.Now(), nil, held)
+	if err != nil || len(f.Targets) != 2 {
+		t.Fatalf("%+v %v", f.Targets, err)
+	}
+	if a, b := f.Targets[0], f.Targets[1]; a.Slug != "api" || a.URL != "" || a.OpenAPI != "https://docs.example/o.json" || b.URL != "https://mcp.both.example/mcp" || b.OpenAPI != "" {
+		t.Errorf("%+v", f.Targets)
+	}
+	on := map[string]targets.Target{"both": {}}
+	if keyWaits(state, on, []string{"both", "none"}) || !keyWaits(state, on, []string{"both", "api"}) {
+		t.Error("which retests wait on a new list")
 	}
 }

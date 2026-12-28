@@ -101,6 +101,38 @@ func rawFile(address string) string {
 // the address the document came from. The tools are the API's operations: every GET one, up to
 // MaxOperations, and every other one marked as changing something, which the lab never calls.
 func OpenAPI(ctx context.Context, specURL, base, userAgent string, lim Limits) (*Session, []Tool, error) {
+	return openAPI(ctx, specURL, base, userAgent, lim, nil)
+}
+
+// ErrKeyElsewhere is an API whose description sends its requests somewhere the key we were given
+// isn't for. Nothing was sent with the key.
+var ErrKeyElsewhere = errors.New("the description sends the API's requests to another address than the one the key is sealed for")
+
+// OpenAPIWithKey is OpenAPI with a key for this API. The key goes on the API's own requests and
+// never on the one for its description, which is often on another host. It goes to cred.Origin and
+// nowhere else: a description that names another address is ErrKeyElsewhere, for the caller to test
+// the API without the key.
+func OpenAPIWithKey(ctx context.Context, specURL, base, userAgent string, lim Limits, cred *Credential) (*Session, []Tool, error) {
+	if !cred.sendable() || cred.Origin == "" {
+		return nil, nil, &ErrStatus{"refused", "a key for an API goes in one header or one query parameter, to one address"}
+	}
+	return openAPI(ctx, specURL, base, userAgent, lim, cred)
+}
+
+// originOf is the scheme, host and port of an address, with https's own port left out, "" for none.
+func originOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Host)
+	if u.Scheme == "https" {
+		host = strings.TrimSuffix(host, ":443")
+	}
+	return u.Scheme + "://" + host
+}
+
+func openAPI(ctx context.Context, specURL, base, userAgent string, lim Limits, cred *Credential) (*Session, []Tool, error) {
 	specURL = rawFile(specURL)
 	if err := CheckURL(specURL); err != nil {
 		return nil, nil, &ErrStatus{"refused", err.Error()}
@@ -214,12 +246,18 @@ func OpenAPI(ctx context.Context, specURL, base, userAgent string, lim Limits) (
 	if err := CheckURL(base); err != nil {
 		return nil, nil, &ErrStatus{"refused", "the API's address: " + err.Error()}
 	}
+	if cred != nil && originOf(base) != originOf(cred.Origin) {
+		return nil, nil, ErrKeyElsewhere
+	}
 
 	spec := &apiSpec{base: base, ops: map[string]apiOp{}}
 	s := &Session{URL: base, reqURL: base, Limits: lim, client: client, ua: userAgent, tools: map[string]Tool{}, api: spec,
 		Protocol: "openapi/" + clip(version, 12), Server: clip(doc.Info.Title, 80), ListMs: listMs}
 	if !printable(s.Protocol) {
 		s.Protocol = "openapi"
+	}
+	if cred != nil {
+		s.cred, s.secrets = cred, secretForms(cred.Value)
 	}
 	if !isText(s.Server) || strings.ContainsAny(s.Server, "\r\n\t") {
 		s.Server = ""
@@ -315,8 +353,8 @@ func OpenAPI(ctx context.Context, specURL, base, userAgent string, lim Limits) (
 				// the operation's own parameters come before the path's, and win a name both have
 				for _, raw := range append(append([]json.RawMessage{}, op.Parameters...), shared...) {
 					p, ok := param(raw)
-					if !ok || seen[p.In+" "+p.Name] {
-						continue
+					if !ok || seen[p.In+" "+p.Name] || (cred != nil && p.In == "query" && p.Name == cred.Query) {
+						continue // the last is where the key goes, which the gateway fills in and no model is asked for
 					}
 					seen[p.In+" "+p.Name] = true
 					prop := map[string]any{}
@@ -391,6 +429,9 @@ func (s *Session) callAPI(ctx context.Context, c Call, name string, args map[str
 		return fail("tool_error", "the path still has a parameter with no value: "+clip(path, 200))
 	}
 	target := s.api.base + path
+	if s.cred != nil && s.cred.Query != "" {
+		query.Set(s.cred.Query, s.cred.Value)
+	}
 	if len(query) > 0 {
 		target += "?" + query.Encode()
 	}
@@ -400,6 +441,9 @@ func (s *Session) callAPI(ctx context.Context, c Call, name string, args map[str
 	}
 	req.Header.Set("User-Agent", s.ua)
 	req.Header.Set("Accept", "application/json")
+	if s.cred != nil && s.cred.Header != "" {
+		req.Header.Set(s.cred.Header, s.cred.Value)
+	}
 	s.wait()
 	start := time.Now()
 	resp, err := s.client.Do(req)
@@ -408,15 +452,18 @@ func (s *Session) callAPI(ctx context.Context, c Call, name string, args map[str
 		if isTimeout(err) {
 			return fail("timeout", "no answer in "+s.Limits.CallTimeout.String())
 		}
-		return fail("unreachable", clip(err.Error(), 300))
+		// a transport error can quote the address, and with it a key in the query
+		return fail("unreachable", clip(string(s.redact([]byte(err.Error()))), 300))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, s.Limits.MaxBody+1))
 	c.Ms, c.HTTP, c.Resp = int(time.Since(start).Milliseconds()), resp.StatusCode, len(body)
+	full := int64(len(body)) > s.Limits.MaxBody // by what came, before a key in it is blanked
+	body = s.redact(body)
 	switch {
 	case err != nil && (isTimeout(err) || errors.Is(err, context.DeadlineExceeded)):
 		return fail("timeout", "the answer stopped part way")
-	case int64(len(body)) > s.Limits.MaxBody:
+	case full:
 		return fail("too_big", tooBig(s.Limits.MaxBody, resp.ContentLength))
 	case err != nil:
 		// the connection broke before the body was whole (it declared more bytes than came, or the
@@ -431,6 +478,9 @@ func (s *Session) callAPI(ctx context.Context, c Call, name string, args map[str
 	switch code := resp.StatusCode; {
 	case code >= 200 && code < 300:
 	case code == 401 || code == 403:
+		if s.cred != nil { // it has one: what the API says is what's wrong with it, or what it doesn't cover
+			return fail("auth", fmt.Sprintf("HTTP %d with the key we were given: %s", code, Short(text, 400)))
+		}
 		return fail("auth", fmt.Sprintf("HTTP %d: the API wants a key", code))
 	case code == 429 || code >= 500:
 		// the API is busy or broken, which no better argument would change: it isn't the

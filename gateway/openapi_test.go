@@ -514,3 +514,76 @@ func TestOpenAPIWhereItIs(t *testing.T) {
 		t.Errorf("round and round: %v after %d", err, hops)
 	}
 }
+
+// A key for an API goes on its own requests and never on the one for its description, comes back
+// blanked, isn't asked of the model, and goes to the one address it's for or nowhere.
+func TestOpenAPIWithKey(t *testing.T) {
+	defer AllowLoopbackForTests()()
+	const key = "sk-live-9f8e7d"
+	var api *httptest.Server
+	var asked []string
+	api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path+" "+r.Header.Get("Authorization")+"|"+r.URL.Query().Get("api_key"))
+		if r.Header.Get("Authorization") != "Bearer "+key && r.URL.Query().Get("api_key") != key {
+			w.WriteHeader(401)
+			return
+		}
+		if r.URL.Path == "/locked" {
+			w.WriteHeader(403)
+			fmt.Fprintf(w, `{"error":"%s has no scope forms:read"}`, key)
+			return
+		}
+		fmt.Fprintf(w, `{"you":"%s"}`, key)
+	}))
+	defer api.Close()
+	docs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, "docs "+r.Header.Get("Authorization")+"|"+r.URL.RawQuery)
+		fmt.Fprintf(w, `{"openapi":"3.1.0","servers":[{"url":"%s"}],"paths":{"/me":{"get":{"operationId":"me","parameters":[{"name":"api_key","in":"query","required":true}]}},"/locked":{"get":{"operationId":"locked"}}}}`, api.URL)
+	}))
+	defer docs.Close()
+	lim, ctx := DefaultLimits, context.Background()
+	lim.MinInterval = 0
+
+	for _, c := range []struct {
+		cred Credential
+		want string
+	}{
+		{Credential{Header: "Authorization", Value: "Bearer " + key, Origin: api.URL}, "/me Bearer " + key + "|"},
+		{Credential{Query: "api_key", Value: key, Origin: api.URL}, "/me |" + key},
+	} {
+		asked = nil
+		s, tools, err := OpenAPIWithKey(ctx, docs.URL, "", "anchor-lab/test", lim, &c.cred)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args := json.RawMessage(`{"api_key":"made-up"}`)
+		if c.cred.Query != "" {
+			args = nil
+			for _, tool := range tools {
+				if strings.Contains(string(tool.InputSchema), "api_key") {
+					t.Errorf("the model is asked for the key: %s", tool.InputSchema)
+				}
+			}
+		}
+		if r := s.CallTool(ctx, "me", args); !r.OK || strings.Contains(r.Text+string(r.Data), key) || !strings.Contains(r.Text, "[key]") {
+			t.Errorf("answered %+v", r)
+		}
+		if r := s.CallTool(ctx, "locked", nil); r.OK || strings.Contains(r.Error, key) || !strings.Contains(r.Error, "no scope") {
+			t.Errorf("turned down: %+v", r)
+		}
+		if strings.Contains(s.URL, key) || len(asked) < 2 || asked[0] != "docs |" || !strings.HasPrefix(asked[1], strings.TrimSuffix(c.want, "|")) {
+			t.Errorf("asked %q, at %s", asked, s.URL)
+		}
+	}
+
+	asked = nil
+	_, _, err := OpenAPIWithKey(ctx, docs.URL, "", "anchor-lab/test", lim, &Credential{Header: "Authorization", Value: key, Origin: "https://api.example.com"})
+	if !errors.Is(err, ErrKeyElsewhere) || len(asked) != 1 {
+		t.Errorf("a description that sends the key elsewhere: %v, asked %q", err, asked)
+	}
+	for _, c := range []*Credential{nil, {Header: "A", Value: "x"}, {Origin: api.URL, Value: "x"}} {
+		if _, _, err := OpenAPIWithKey(ctx, docs.URL, "", "x", lim, c); err == nil {
+			t.Errorf("opened with %+v", c)
+		}
+	}
+}

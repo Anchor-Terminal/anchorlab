@@ -158,31 +158,46 @@ func (o Options) open(ctx context.Context, run string, t targets.Target) (sess *
 			o.Journal.Event(run, ev, fields)
 		}
 	}
-	open := o.Open
-	if open == nil && t.OpenAPI != "" {
-		// a plain HTTP API: its operations are the tools, read from its own description
-		open = func(ctx context.Context, url, ua string, lim gateway.Limits) (*gateway.Session, []gateway.Tool, error) {
-			return gateway.OpenAPI(ctx, t.OpenAPI, url, ua, lim)
+	open, api := o.Open, t.OpenAPI != ""
+	if open != nil {
+		sess, tools, err = open(ctx, t.URL, o.UserAgent, o.Limits)
+		return sess, tools, false, err
+	}
+	var cred *gateway.Credential
+	if o.Key != nil {
+		c, err := o.Key(ctx, t)
+		switch {
+		case err != nil:
+			say("key.refused", map[string]any{"why": err.Error()})
+		case c != nil:
+			cred = c
 		}
 	}
-	if open == nil {
-		open = gateway.Open
-		if o.Key != nil {
-			cred, err := o.Key(ctx, t)
-			switch {
-			case err != nil:
-				say("key.refused", map[string]any{"why": err.Error()})
-			case cred != nil:
-				say("key.used", map[string]any{"kind": map[bool]string{true: "header", false: "query"}[cred.Header != ""]})
-				keyed = true
-				open = func(ctx context.Context, url, ua string, lim gateway.Limits) (*gateway.Session, []gateway.Tool, error) {
-					return gateway.OpenWithKey(ctx, url, ua, lim, cred)
-				}
-			}
-		}
+	used := func() {
+		say("key.used", map[string]any{"kind": map[bool]string{true: "header", false: "query"}[cred.Header != ""]})
 	}
-	sess, tools, err = open(ctx, t.URL, o.UserAgent, o.Limits)
-	return sess, tools, keyed, err
+	switch {
+	case api && cred != nil:
+		// a plain HTTP API: its operations are the tools, read from its own description, which also
+		// says where they're sent. A key sealed for another address stays here, and the API is tested
+		// as it is without one
+		sess, tools, err = gateway.OpenAPIWithKey(ctx, t.OpenAPI, t.URL, o.UserAgent, o.Limits, cred)
+		if !errors.Is(err, gateway.ErrKeyElsewhere) {
+			used()
+			return sess, tools, true, err
+		}
+		say("key.refused", map[string]any{"why": err.Error()})
+		fallthrough
+	case api:
+		sess, tools, err = gateway.OpenAPI(ctx, t.OpenAPI, t.URL, o.UserAgent, o.Limits)
+	case cred != nil:
+		used()
+		sess, tools, err = gateway.OpenWithKey(ctx, t.URL, o.UserAgent, o.Limits, cred)
+		return sess, tools, true, err
+	default:
+		sess, tools, err = gateway.Open(ctx, t.URL, o.UserAgent, o.Limits)
+	}
+	return sess, tools, false, err
 }
 
 // openStatus is a server that didn't open, as a Result's status.

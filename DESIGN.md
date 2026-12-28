@@ -1096,6 +1096,22 @@ small, they use the standard library only, and they treat everything above as da
   out of anything the server sends back. OAuth client credentials are swapped for a token by the
   gateway, through the same address check. A result made with a key says so, since its numbers are
   what an account gets.
+- **A key works on an HTTP API too.** Until 28 December 2026 a sealed key only opened for an MCP
+  server, so a company that gave us one for its API gave us one we couldn't use. Vlad, that day, on
+  asking a company for a trial account: "or some form of access so our lab can test it". An MCP server's key is bound to the address on the target
+  list. An API's requests go where its description says, and that's a file on the internet that can
+  change, so the key keeps the address it was sealed to (`Credential.Origin`) and the gateway sends
+  it there or nowhere. When the description names another address the run says `key.refused` and
+  goes on without the key, as it did before there was one. The key never goes with the request for
+  the description, which is often on a documentation host. A query parameter that holds the key is left
+  out of what the model is shown, and a 401 or 403 with a key carries the API's own words, with the
+  key blanked, because then the reason is a scope or an expiry someone can fix.
+- **A key puts its listing on the list.** The list was the servers that need no key, so a key for one
+  that needs it for everything would have waited for ever. Vlad, the same day, on companies giving us
+  a key themselves: "we then start using that". `keysHeld` reads which listings the box has a sealed key
+  for and the address each is for, neither of which is secret, and `targets.FromPages` adds those: the
+  MCP server when the key is for its address, and otherwise the API, when it has a description. A
+  retest of a listing that has a key and isn't on the list yet makes a new list first.
 - **The site drives the lab, with signed commands.** Store or delete a sealed key, test some
   servers again, the failures or all of them with a model, bench a model, switch the model: each
   is a command to the stats service, signed with HMAC-SHA256 over the version, the time and the
@@ -1881,7 +1897,8 @@ real run, because the page should be shaped by what the results look like.
   now reads an OpenAPI document in JSON or YAML and sends GET requests with path and query
   parameters (Decisions, "A plain HTTP API is tested the way an MCP server is" and "The harness
   reads YAML itself"). Still to do: the site's list saying which listings are APIs and where
-  their description is, and the site taking their results. Keys, which is most APIs worth testing.
+  their description is, and the site taking their results. APIs that need a key for everything,
+  which is most of those worth testing: the box tests one once it holds a key for it, and the rest wait for theirs.
   A server address with variables in it, which the lab refuses and 390 of the 4,103 descriptions
   read from the APIs.guru directory have, though the specification gives each variable a default
   to use. Header parameters. A description split over several files. A way to test a POST that

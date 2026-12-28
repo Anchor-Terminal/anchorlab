@@ -85,6 +85,9 @@ type Stats struct {
 	Keys []KeyHeld `json:"keys"`
 	// Models are what the model server offers, for the site's model picker
 	Models []string `json:"models,omitempty"`
+	// Loaded are the models its server has in memory now, a decision model it's measuring included, so
+	// the site can say what's running whichever model a test was asked for with. One at most today.
+	Loaded []string `json:"loaded,omitempty"`
 	// ModelSizes is the size in bytes of each of Models that models.txt lists (package models)
 	ModelSizes map[string]int64 `json:"modelSizes,omitempty"`
 	Recent     []Result         `json:"recent"`
@@ -360,7 +363,7 @@ func Collect(c Config) Stats {
 	s.Box, s.Keys = boxKey(c), keysHeld(c.State)
 	s.Decide = decideCards(c.State)
 	if c.Root == "" { // not in tests, which have no model server
-		s.Models = modelList(c.ModelURL)
+		s.Models, s.Loaded = modelsNow(c.ModelURL)
 		s.ModelSizes = sizesOf(s.Models)
 	}
 	return s
@@ -704,34 +707,48 @@ func keysHeld(state string) []KeyHeld {
 
 // modelList is the models the model server offers, on this machine only; nil when it can't say.
 func modelList(base string) []string {
+	offered, _ := modelsNow(base)
+	return offered
+}
+
+// modelsNow is modelList with the ones the server has loaded, which llama.cpp's router says in the
+// same answer.
+func modelsNow(base string) (offered, loaded []string) {
 	if base == "" {
 		base = "http://127.0.0.1:8080/v1"
 	}
 	if !local(base) {
-		return nil
+		return nil, nil
 	}
 	cl := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := cl.Get(strings.TrimSuffix(base, "/") + "/models")
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer resp.Body.Close()
 	var list struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID     string          `json:"id"`
+			Status json.RawMessage `json:"status"` // an object from the router, and another server may put anything here
 		} `json:"data"`
 	}
 	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&list) != nil {
-		return nil
+		return nil, nil
 	}
-	var out []string
 	for _, m := range list.Data {
-		if modelOK.MatchString(m.ID) && !models.IsDecide(m.ID) && len(out) < 64 { // a decision model can't test anything
-			out = append(out, m.ID)
+		if modelOK.MatchString(m.ID) && !models.IsDecide(m.ID) && len(offered) < 64 { // a decision model can't test anything
+			offered = append(offered, m.ID)
+		}
+		var st struct {
+			Value string `json:"value"`
+		}
+		if modelOK.MatchString(m.ID) && json.Unmarshal(m.Status, &st) == nil && st.Value == "loaded" && len(loaded) < 8 {
+			loaded = append(loaded, m.ID)
 		}
 	}
-	sort.Strings(out)
-	return out
+	sort.Strings(offered)
+	sort.Strings(loaded)
+	return offered, loaded
 }
 
 // local says whether an address is on this machine.

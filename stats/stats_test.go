@@ -625,3 +625,19 @@ func TestDailyCounts(t *testing.T) {
 		t.Errorf("a check changed what the lab is doing: last event %v, current %+v", s.LastEvent, s.Current)
 	}
 }
+
+// The model server's own list says which model is in memory. A decision model being measured is
+// loaded and still not one a test can be asked for with, and a server that isn't the router says nothing.
+func TestModelsNow(t *testing.T) {
+	list := `{"data":[{"id":"gpt-oss-120b","status":{"value":"unloaded"}},{"id":"d3-flash","status":{"value":"loaded"}},{"id":"gemma-4-31b","status":{"value":"loading"}},{"id":"bad name","status":{"value":"loaded"}}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(list)) }))
+	defer srv.Close()
+	offered, loaded := modelsNow(srv.URL + "/v1")
+	if strings.Join(offered, " ") != "gemma-4-31b gpt-oss-120b" || strings.Join(loaded, " ") != "d3-flash" {
+		t.Errorf("offered %v, loaded %v", offered, loaded)
+	}
+	list = `{"data":[{"id":"gpt-oss-120b","status":"ok"},{"id":"gemma-4-31b"}]}`
+	if offered, loaded := modelsNow(srv.URL); len(offered) != 2 || loaded != nil {
+		t.Errorf("another server: offered %v, loaded %v", offered, loaded)
+	}
+}

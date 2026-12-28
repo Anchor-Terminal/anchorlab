@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Anchor-Terminal/anchorlab/gateway"
+	"github.com/Anchor-Terminal/anchorlab/seal"
 )
 
 // Version names the file's format.
@@ -116,7 +117,7 @@ const IndexAPI = "https://www.anchorterminal.com/api/v1/indexed.json"
 // The listings come in pages, and one page isn't the list: a body that names a page after it is
 // refused, for FromPages to read instead.
 func FromAPI(r io.Reader, now time.Time) (File, error) {
-	return FromPages(r, now, nil)
+	return FromPages(r, now, nil, nil)
 }
 
 // maxPages is far more pages than the site has, so a wrong next can't go on for ever.
@@ -128,8 +129,12 @@ var errMoved = errors.New("the site's listings changed while their pages were be
 
 // FromPages is FromAPI for a list that comes in pages, reading each page after the first from the
 // address the one before it names, with get.
-func FromPages(first io.Reader, now time.Time, get func(address string) ([]byte, error)) (File, error) {
-	f, next, version, err := onePage(first, now)
+//
+// held is the listings the box has a sealed key for, each with the origin the key is sealed to. One
+// that needs a key for everything is on the list because of it: its MCP server when that's where the
+// key goes, and otherwise its API, when it has a description.
+func FromPages(first io.Reader, now time.Time, get func(address string) ([]byte, error), held map[string]string) (File, error) {
+	f, next, version, err := onePage(first, now, held)
 	for n := 2; err == nil && next != ""; n++ {
 		if get == nil {
 			return f, fmt.Errorf("one page of the listings, with more at %s: give the address, not a saved page", next)
@@ -143,7 +148,7 @@ func FromPages(first io.Reader, now time.Time, get func(address string) ([]byte,
 		}
 		var p File
 		var v string
-		if p, next, v, err = onePage(bytes.NewReader(b), now); err != nil {
+		if p, next, v, err = onePage(bytes.NewReader(b), now, held); err != nil {
 			return f, fmt.Errorf("page %d: %w", n, err)
 		}
 		if v != version {
@@ -157,7 +162,7 @@ func FromPages(first io.Reader, now time.Time, get func(address string) ([]byte,
 
 // onePage is the targets in one page of the listings, the address of the page after it and the
 // version of the list it's from. A site from before the pages has every listing in the first.
-func onePage(r io.Reader, now time.Time) (File, string, string, error) {
+func onePage(r io.Reader, now time.Time, held map[string]string) (File, string, string, error) {
 	f := File{V: Version, Made: now.UTC()}
 	var api struct {
 		Next    string `json:"next"`
@@ -198,6 +203,26 @@ func onePage(r io.Reader, now time.Time) (File, string, string, error) {
 			if Check(t) == nil {
 				f.Targets = append(f.Targets, t)
 			}
+			continue
+		}
+		origin, ok := held[l.Slug]
+		if !ok {
+			continue
+		}
+		t := Target{Slug: l.Slug, Name: l.Name, Company: l.Company}
+		if m != nil && m.URL != "" {
+			if at, err := seal.Origin(m.URL); err == nil && at == origin {
+				t.URL = m.URL
+			}
+		}
+		if t.URL == "" {
+			if l.Kind != "http-api" || l.OpenAPI == "" {
+				continue
+			}
+			t.OpenAPI = l.OpenAPI
+		}
+		if Check(t) == nil {
+			f.Targets = append(f.Targets, t)
 		}
 	}
 	return f, api.Next, api.Version, nil

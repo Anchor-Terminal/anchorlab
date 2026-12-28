@@ -1105,8 +1105,13 @@ small, they use the standard library only, and they treat everything above as da
   goes on without the key, as it did before there was one. The key never goes with the request for
   the description, which is often on a documentation host. A query parameter that holds the key is left
   out of what the model is shown, and a 401 or 403 with a key carries the API's own words, with the
-  key blanked, because then the reason is a scope or an expiry someone can fix. Not done: an API
-  that needs a key for everything still isn't on the target list, key or no key.
+  key blanked, because then the reason is a scope or an expiry someone can fix.
+- **A key puts its listing on the list.** The list was the servers that need no key, so a key for one
+  that needs it for everything would have waited for ever. Vlad, the same day, on companies giving us
+  a key themselves: "we then start using that". `keysHeld` reads which listings the box has a sealed key
+  for and the address each is for, neither of which is secret, and `targets.FromPages` adds those: the
+  MCP server when the key is for its address, and otherwise the API, when it has a description. A
+  retest of a listing that has a key and isn't on the list yet makes a new list first.
 - **The site drives the lab, with signed commands.** Store or delete a sealed key, test some
   servers again, the failures or all of them with a model, bench a model, switch the model: each
   is a command to the stats service, signed with HMAC-SHA256 over the version, the time and the
@@ -1893,7 +1898,7 @@ real run, because the page should be shaped by what the results look like.
   parameters (Decisions, "A plain HTTP API is tested the way an MCP server is" and "The harness
   reads YAML itself"). Still to do: the site's list saying which listings are APIs and where
   their description is, and the site taking their results. APIs that need a key for everything,
-  which is most of those worth testing: the harness can use a key now, but the target list leaves them out.
+  which is most of those worth testing: the box tests one once it holds a key for it, and the rest wait for theirs.
   A server address with variables in it, which the lab refuses and 390 of the 4,103 descriptions
   read from the APIs.guru directory have, though the specification gives each variable a default
   to use. Header parameters. A description split over several files. A way to test a POST that

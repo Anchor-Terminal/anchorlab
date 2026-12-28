@@ -211,8 +211,7 @@ func run(args []string) error {
 		last.check = round.latest
 		if *list == filepath.Join(*state, "inbox", "targets.json") {
 			round.list = func() (targets.File, error) {
-				f, _, err := makeList(targets.API, targets.IndexAPI)
-				return f, err
+				return freshList(*state)
 			}
 		}
 		stopped := make(chan struct{})
@@ -230,6 +229,7 @@ func run(args []string) error {
 		defer inUse.give(host)
 		return agent.Run(ctx, o, t)
 	}
+	ownList := *list == filepath.Join(*state, "inbox", "targets.json") // and not one given by hand
 	// retestQueued tests the servers a retest request names, with the model it names, whenever they
 	// were last tested: today's failures again after a change to the gateway, or a second model on
 	// the servers the first one failed, to tell a server's fault from a model's. A slug that isn't
@@ -258,6 +258,19 @@ func run(args []string) error {
 			j.Event("", "retest.start", map[string]any{"model": rq.Model, "servers": len(rq.Slugs), "all": len(rq.Slugs) == 1 && rq.Slugs[0] == "*"})
 			done, skipped := 0, 0
 			slugs := rq.Slugs
+			if ownList && keyWaits(*state, bySlug, slugs) {
+				// a key came for a listing that isn't on the list, which is why it can be on it now
+				f, err := freshList(*state)
+				if err == nil {
+					err = writeList(*state, f)
+				}
+				if err != nil {
+					j.Event("", "targets.failed", map[string]any{"why": err.Error()})
+				}
+				for _, t := range f.Targets {
+					bySlug[t.Slug] = t
+				}
+			}
 			if len(slugs) == 1 && slugs[0] == "*" { // a full test: every server on the list
 				slugs = nil
 				for _, t := range list {
@@ -789,7 +802,7 @@ func targetsCmd(args []string) error {
 	index := fs.String("index", targets.IndexAPI, "Anchor Terminal's indexed.json, whose keyless MCP servers go after the reviewed listings: its address, a file saved from it, or empty for none")
 	inbox := fs.String("inbox", "", "write the list to <state>/inbox/targets.json, such as /var/lib/anchor-lab, instead of printing it")
 	fs.Parse(args)
-	f, reviewed, err := makeList(*from, *index)
+	f, reviewed, err := makeList(*from, *index, keysHeld(*inbox))
 	if err != nil {
 		return err
 	}
@@ -813,13 +826,13 @@ func targetsCmd(args []string) error {
 }
 
 // makeList makes the list of servers from the site's listings and its index (none when index is
-// empty), and says how many are from the reviewed listings.
-func makeList(from, index string) (f targets.File, reviewed int, err error) {
+// empty), and says how many are from the reviewed listings. held is the listings there's a key for.
+func makeList(from, index string, held map[string]string) (f targets.File, reviewed int, err error) {
 	r, done, err := openSource(from)
 	if err != nil {
 		return f, 0, err
 	}
-	f, err = targets.FromPages(r, time.Now(), nextPage(from))
+	f, err = targets.FromPages(r, time.Now(), nextPage(from), held)
 	done()
 	if err != nil {
 		return f, 0, err
@@ -838,6 +851,23 @@ func makeList(from, index string) (f targets.File, reviewed int, err error) {
 		f = targets.Merge(f, ix)
 	}
 	return f, reviewed, nil
+}
+
+// freshList is the list made now from the site, with the keys held in state.
+func freshList(state string) (targets.File, error) {
+	f, _, err := makeList(targets.API, targets.IndexAPI, keysHeld(state))
+	return f, err
+}
+
+// keyWaits says a retest names a listing there's a key for that isn't on the list.
+func keyWaits(state string, on map[string]targets.Target, slugs []string) bool {
+	held := keysHeld(state)
+	for _, s := range slugs {
+		if _, listed := on[s]; !listed && held[s] != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // writeList puts a list where the harness reads it, <state>/inbox/targets.json.

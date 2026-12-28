@@ -103,6 +103,21 @@ func keyOpener(state string, box *ecdh.PrivateKey, ua string, lim gateway.Limits
 	}
 }
 
+// keysHeld is the listings there's a sealed key for, each with the origin it's sealed to, for the
+// list of targets (targets.FromPages). A key that can't be read or isn't one is left out.
+func keysHeld(state string) map[string]string {
+	held := map[string]string{}
+	paths, _ := filepath.Glob(journal.KeyFile(state, "*"))
+	for _, p := range paths {
+		b, err := readSmall(p, 32<<10)
+		var x seal.Sealed
+		if err == nil && json.Unmarshal(b, &x) == nil && x.Check() == nil && journal.KeyFile(state, x.Slug) == p {
+			held[x.Slug] = x.Origin
+		}
+	}
+	return held
+}
+
 func readSmall(path string, max int64) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {

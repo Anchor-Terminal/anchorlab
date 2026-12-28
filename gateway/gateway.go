@@ -340,11 +340,20 @@ type Credential struct {
 	Header string // the header it goes in, with Value the whole value (a prefix such as "Bearer " included)
 	Query  string // or the query parameter it goes in
 	Value  string
+	// Origin is the one https origin the key may go to, for an HTTP API: where its requests go is
+	// read from a description on the internet, which can change (OpenAPIWithKey). An MCP server's is
+	// the address it's opened at, and this is left empty.
+	Origin string
+}
+
+// sendable says whether a key goes in one header or one query parameter, and nowhere else.
+func (c *Credential) sendable() bool {
+	return c != nil && c.Value != "" && (c.Header == "") != (c.Query == "")
 }
 
 // OpenWithKey is Open with a key for this server.
 func OpenWithKey(ctx context.Context, rawURL, userAgent string, lim Limits, cred *Credential) (*Session, []Tool, error) {
-	if cred == nil || cred.Value == "" || (cred.Header == "") == (cred.Query == "") {
+	if !cred.sendable() {
 		return nil, nil, &ErrStatus{"refused", "a key goes in one header or one query parameter"}
 	}
 	return open(ctx, rawURL, userAgent, lim, NewClient(lim.CallTimeout), cred)
@@ -390,6 +399,20 @@ func ClientToken(ctx context.Context, tokenURL, clientID, clientSecret, scope, u
 	return &Credential{Header: "Authorization", Value: "Bearer " + tok.AccessToken}, nil
 }
 
+// secretForms is a key in the forms it's likely to come back in: the whole value, the part after a
+// prefix such as "Bearer ", and both as JSON and an address would write them.
+func secretForms(raw string) (out [][]byte) {
+	forms := []string{raw}
+	if _, after, ok := strings.Cut(raw, " "); ok {
+		forms = append(forms, after)
+	}
+	for _, f := range forms {
+		j, _ := json.Marshal(f)
+		out = append(out, []byte(f), j[1:len(j)-1], []byte(url.QueryEscape(f)))
+	}
+	return out
+}
+
 // redact blanks the key out of what a server sent, in the forms it's likely to come back in.
 func (s *Session) redact(b []byte) []byte {
 	for _, k := range s.secrets {
@@ -413,7 +436,6 @@ func open(ctx context.Context, rawURL, userAgent string, lim Limits, client *htt
 	}
 	s := &Session{URL: rawURL, reqURL: rawURL, Limits: lim, client: client, ua: userAgent, tools: map[string]Tool{}, cred: cred}
 	if cred != nil {
-		raw := cred.Value
 		if cred.Query != "" {
 			u, _ := url.Parse(rawURL)
 			q := u.Query()
@@ -421,16 +443,7 @@ func open(ctx context.Context, rawURL, userAgent string, lim Limits, client *htt
 			u.RawQuery = q.Encode()
 			s.reqURL = u.String()
 		}
-		// the whole value, the part after a prefix such as "Bearer ", and both as JSON and an
-		// address would write them
-		forms := []string{raw}
-		if _, after, ok := strings.Cut(raw, " "); ok {
-			forms = append(forms, after)
-		}
-		for _, f := range forms {
-			j, _ := json.Marshal(f)
-			s.secrets = append(s.secrets, []byte(f), j[1:len(j)-1], []byte(url.QueryEscape(f)))
-		}
+		s.secrets = secretForms(cred.Value)
 	}
 	start := time.Now()
 	res, _, err := s.rpc(ctx, "initialize", map[string]any{

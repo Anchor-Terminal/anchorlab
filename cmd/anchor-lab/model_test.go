@@ -211,6 +211,12 @@ func TestKeyOpener(t *testing.T) {
 	if _, err := open(ctx, targets.Target{Slug: "zenrows", URL: "https://moved.example/mcp"}); err == nil {
 		t.Error("opened for a server at another address")
 	}
+	// an API's requests go where its description says, so its key opens for the address it was sealed
+	// to and names it, for the gateway to hold it to
+	c, err = open(ctx, targets.Target{Slug: "zenrows", OpenAPI: "https://docs.zenrows.com/openapi.json"})
+	if err != nil || c == nil || c.Value != "Bearer abc123" || c.Origin != "https://mcp.zenrows.com" {
+		t.Errorf("an API's key: %+v %v", c, err)
+	}
 	if _, err := keyOpener(state, nil, "test", gateway.DefaultLimits)(ctx, targets.Target{Slug: "zenrows", URL: "https://mcp.zenrows.com/mcp"}); err == nil {
 		t.Error("no box key, no error")
 	}

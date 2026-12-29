@@ -58,7 +58,10 @@ type Options struct {
 	Key func(ctx context.Context, t targets.Target) (*gateway.Credential, error)
 	// Hold, when set, waits out a pause before a test starts (journal.Pause)
 	Hold func(ctx context.Context)
-	now  func() time.Time
+	// Locked says a server has answered every test so far with "you need a key", so a few calls with
+	// no model ask whether it still does before a model is (locked.go). nil asks the model every time.
+	Locked func(t targets.Target) bool
+	now    func() time.Time
 }
 
 // Run tests one target and returns its results: connect always, explore when the server opened,
@@ -115,7 +118,12 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 	sess.OnCall = func(c gateway.Call) {
 		j.Event(run, "call", map[string]any{"tool": c.Tool, "status": c.Status, "http": c.HTTP, "ms": c.Ms, "reqBytes": c.Req, "respBytes": c.Resp, "dryRun": c.DryRun, "cutChars": c.Left})
 	}
-	failed := o.explore(ctx, run, sess, tools, &ex)
+	failed := ""
+	if stillLocked(ctx, o, sess, tools, keyed, t) {
+		j.Event(run, "explore.locked", map[string]any{"calls": len(sess.Calls())})
+	} else {
+		failed = o.explore(ctx, run, sess, tools, &ex)
+	}
 	if failed == "" && ctx.Err() == nil {
 		if n := timeMore(ctx, sess, tools); n > 0 {
 			j.Event(run, "explore.timed", map[string]any{"calls": n})
@@ -470,6 +478,11 @@ func (o Options) explore(ctx context.Context, run string, sess *gateway.Session,
 			}
 		}
 		if len(left) == 0 || used >= sess.Limits.MaxCalls {
+			return ""
+		}
+		if sess.Keyed() {
+			// the gateway sends this server nothing more, so another program could only be told so again
+			j.Event(run, "explore.keyed", map[string]any{"turn": turn})
 			return ""
 		}
 		var obs strings.Builder

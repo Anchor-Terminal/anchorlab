@@ -204,6 +204,7 @@ func run(args []string) error {
 	// when each server was last tested with each model and what it found, which say when it's next
 	last := newSchedule(*retest)
 	journal.Results(*state, 0, func(_ int, _ []byte, r journal.Result) { last.note(r) })
+	o.Locked = func(t targets.Target) bool { return last.locked(t.Slug, o.Model, time.Now()) }
 	// the daily round goes on beside all of it, on root: a pause doesn't stop it
 	inUse := newHosts()
 	if *every > 0 && !*once && *only == "" {
@@ -245,6 +246,7 @@ func run(args []string) error {
 			}
 			os.Remove(rq.File)
 			ro := o
+			ro.Locked = nil // somebody asked for this test, so a model does it
 			if rq.Model == "" || !modelName.MatchString(rq.Model) {
 				j.Event("", "retest.refused", map[string]any{"model": rq.Model})
 				continue

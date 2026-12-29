@@ -197,6 +197,8 @@ type Session struct {
 	tools map[string]Tool
 	calls []Call
 	held  map[string]int // calls held back for their arguments, by tool (HeldBack)
+
+	asking bool // AskAll's calls are under way
 }
 
 // spoke says whether the server has turned down a call to this tool in its own words.
@@ -559,24 +561,18 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 		c.DryRun = true
 	}
 	s.mu.Lock()
-	made, auths, oks := 0, 0, 0
+	made := 0
 	check := s.held[name] < HeldBack && !spoke(s.calls, name)
 	for _, x := range s.calls {
 		if Sent(x.Status) {
 			made++
-		}
-		switch x.Status {
-		case "auth":
-			auths++
-		case "ok":
-			oks++
 		}
 	}
 	s.mu.Unlock()
 	// A server that lists its tools to anyone and then wants a key to run them answers every call
 	// the same way. Two refusals and nothing that worked is enough to say so and stop: the rest of
 	// the run's calls would only ask again.
-	if auths >= 2 && oks == 0 {
+	if s.Keyed() {
 		return fail("keyed", "this server wants a key to call its tools (HTTP 401 or 403), and the lab has none: stop calling it, and reply DONE")
 	}
 	if made >= s.Limits.MaxCalls {
@@ -653,6 +649,51 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 	}
 	s.record(c)
 	return r
+}
+
+// Keyed says whether the server has shown it wants a key: two calls turned down for want of one and
+// none that worked. From then on none of the run's calls is sent, so there's nothing left to try.
+func (s *Session) Keyed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	auths := 0
+	for _, x := range s.calls {
+		switch x.Status {
+		case "auth":
+			auths++
+		case "ok":
+			return false
+		}
+	}
+	return auths >= 2 && !s.asking
+}
+
+// AskAll makes one call to each of these tools, with no arguments, and says whether the server turned
+// every one down for want of a key. It stops at the first that got any other answer. Unlike a
+// program's calls, these go on past the second refusal: whether the third tool is open is the question.
+// When the answer is no, the calls are forgotten, so a run that starts now starts clean.
+func (s *Session) AskAll(ctx context.Context, tools []string) bool {
+	s.setAsking(true)
+	defer s.setAsking(false)
+	for _, name := range tools {
+		s.CallTool(ctx, name, nil)
+		s.mu.Lock()
+		refused := s.calls[len(s.calls)-1].Status == "auth"
+		if !refused {
+			s.calls, s.held = nil, nil
+		}
+		s.mu.Unlock()
+		if !refused {
+			return false
+		}
+	}
+	return len(tools) > 0
+}
+
+func (s *Session) setAsking(on bool) {
+	s.mu.Lock()
+	s.asking = on
+	s.mu.Unlock()
 }
 
 // Sent says whether a call with this status was sent to the server.

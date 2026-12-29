@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// The daily round (DESIGN.md, "Every server, every day"): each server opened once a day with no
-// model, and the calls that worked in its last explore made again. Two things are kept for it, and
-// neither leaves the box: what worked, in works/<slug>.json, and each server's latest check, in
-// daily.json, whose counts are in the stats.
+// The daily round (DESIGN.md, "Every server, every day"): each server opened with no model, and the
+// calls that worked in its last explore made again, round after round. Three things are kept for it:
+// what worked, in works/<slug>.json, which never leaves the box; each server's latest check, in
+// daily.json, whose counts and times are in the stats; and how long each round took, in rounds.json.
 
 // Works is what a server's last explore got to answer: the arguments that worked, by tool. They're a
 // model's words, so they stay here and go nowhere but back to the same address.
@@ -55,6 +55,40 @@ type Check struct {
 	// Changed says the model should look again: a call that worked doesn't any more, or the tool
 	// list isn't the one the last explore saw
 	Changed bool `json:"changed,omitempty"`
+	// Ms is how long the check took, from opening the server to its last answer, 0 for one from before
+	// it was kept
+	Ms int64 `json:"ms,omitempty"`
+}
+
+// Round is one time round the whole list.
+type Round struct {
+	Started time.Time `json:"started"`
+	Ended   time.Time `json:"ended,omitzero"` // zero while it's going
+	Servers int       `json:"servers"`        // checked in it
+	CheckMs int64     `json:"checkMs"`        // their checks' times added up: the rest is the wait between them
+}
+
+// keepRounds is how many rounds are kept, a month of them at four a day.
+const keepRounds = 120
+
+func roundsFile(state string) string { return filepath.Join(state, "rounds.json") }
+
+// Rounds is the latest rounds, oldest first, the one that's going last.
+func Rounds(state string) []Round {
+	var r []Round
+	b, err := os.ReadFile(roundsFile(state))
+	if err != nil || json.Unmarshal(b, &r) != nil {
+		return nil
+	}
+	return r
+}
+
+// SaveRounds writes them.
+func SaveRounds(state string, r []Round) error {
+	if n := len(r) - keepRounds; n > 0 {
+		r = r[n:]
+	}
+	return writeWhole(roundsFile(state), r)
 }
 
 func checksFile(state string) string { return filepath.Join(state, "daily.json") }

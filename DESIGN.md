@@ -1016,7 +1016,7 @@ small, they use the standard library only, and they treat everything above as da
     check reads the API's description and makes the GETs that worked again, at the address they worked
     at. That's 1,150 servers in all. The site lists 1,483 HTTP APIs: 436 have a description and need no key
     for some of it, 431 have one and want a key, and 616 give none.
-  - *Spread over the day.* One at a time, the server that has waited longest first, over 21.6 hours, so
+  - *Spread over the day,* until 29 December ("Round after round, and timed"). One at a time, the server that has waited longest first, over 21.6 hours, so
     about every 70 seconds at 1,150. A host the model is testing is passed over until it's done. Eight
     servers in a row that can't be reached is our own line, and the round waits ten minutes.
   - *What it finds decides what the model does next.* A call that worked and doesn't now, a tool list
@@ -1066,6 +1066,21 @@ small, they use the standard library only, and they treat everything above as da
     the way to stop the box by hand. The site's button is gone.
   - *Rejected:* a second test at the same time as the first. The model's server has one slot, with all of the
     GPU's memory for one context, and what two would do to a test's times has to be measured on the box.
+- **Round after round, and timed (29 December 2026).** Vlad: "i want some timings how long each too takes to
+  check as long as the lab is busy i'm ok for the checks to restart once they end the full list and to
+  just document how long it took us to test". The daily round waited between servers so that one round
+  filled the day. Now the checks go one after another and the next round starts when the list is done.
+  - *A server isn't checked again within 6 hours* (`-daily`, which was a day). A check makes up to 40 real
+    calls, to other people's servers and against whatever free allowance they give, so a round that's done
+    in two hours isn't run twelve times a day. When a round takes longer than that there's no wait at all.
+  - *Each check keeps how long it took,* from opening the server to its last answer (`ms` in
+    `daily.json`), and each round when it started and ended, how many servers it had and their checks'
+    times added up (`rounds.json`, the last 120). The stats carry the middle check, the one in twenty,
+    the ten slowest by name, the round that's going and the last eight. `anchor-lab status` says them too.
+  - *A test with the model was timed already:* `wallMs` in its result, from the first test on. The site shows it.
+  - *The model's lane starts over by itself.* With nothing due it takes the server whose test is oldest.
+  - *A call that fails once in a while is found more often,* four times a day where it was one, and then the
+    model tests that server again. A call is tried twice in a check before it counts, as before.
 - **An API's description is read from where it is (22 December 2026).** Of the 100 reviewed listings
   the lab had never explored, 88 were HTTP APIs whose description it couldn't use. A listing often
   gives GitHub's page about the file, which is HTML, so `github.com/.../blob/...` is read as the
@@ -1698,7 +1713,8 @@ real run, because the page should be shaped by what the results look like.
 | A server's test stands for: some tools answered, all did, neither or the index's | 1 day, 3 days, 7 days | `againShort`, `againFull`, `-retest` |
 | The first two once the tests agree, and how many have to | 3 days, 7 days; 3 in a row, on two days or more | `settledAt`, `lastTest.settled` |
 | Between two servers | 2 s | `-pause` |
-| The daily round: every server once in, spread over, one check at most | 24 h, 21.6 h, 3 min | `-daily`, `dailyShare`, `checkLimit` |
+| The daily round: the least between two checks of a server, between two checks, one check at most | 6 h, 2 s, 3 min | `-daily`, `dailyLeast`, `checkLimit` |
+| Rounds kept, and in the stats; the slowest checks named there | 120, 8; 10 | `keepRounds`, `roundsShown`, `slowestChecks` |
 | Calls a check makes again, and the arguments kept for one | 40, 8 KB | `checkTools`, `checkArgs` in `agent/check.go` |
 | How old the list of servers gets before the round makes a new one | 20 h | `dailyList` |
 | With nothing due, a server is tested early once its last test is | 20 h old | `againIdle` |

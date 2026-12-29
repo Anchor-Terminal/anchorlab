@@ -15,8 +15,9 @@ import (
 	"github.com/Anchor-Terminal/anchorlab/targets"
 )
 
-// A day of the round: every server once, an API like the rest, none twice, spread over the day, never on a
-// host the model is testing, and the next day all of them again. A restart carries on.
+// The round: every server once, an API like the rest, one after another, never on a host the model is
+// testing. When the list is done it starts again, but no server is checked twice within -daily. A restart
+// carries on, and each round's time is kept.
 func TestDailyRound(t *testing.T) {
 	state := t.TempDir()
 	j, err := journal.Open(state)
@@ -25,63 +26,73 @@ func TestDailyRound(t *testing.T) {
 	}
 	start := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
 	now := start
-	var list []targets.Target
-	for i := range 699 {
-		list = append(list, targets.Target{Slug: fmt.Sprintf("s%d", i), URL: fmt.Sprintf("https://h%d.example/mcp", i)})
+	servers := func(n int) (list []targets.Target) {
+		for i := range n - 1 {
+			list = append(list, targets.Target{Slug: fmt.Sprintf("s%d", i), URL: fmt.Sprintf("https://h%d.example/mcp", i)})
+		}
+		return append(list, targets.Target{Slug: "api", URL: "https://api.example", OpenAPI: "https://api.example/openapi.json"})
 	}
-	list = append(list, targets.Target{Slug: "api", URL: "https://api.example", OpenAPI: "https://api.example/openapi.json"})
+	list := servers(700)
 	h := newHosts()
 	h.take("h3.example") // the model is on it
 	seen := map[string]int{}
+	at := map[string]time.Time{}
 	fresh := func() *daily {
-		d := newDaily(state, 24*time.Hour, h, agent.Options{Journal: j})
+		d := newDaily(state, dailyEvery, h, agent.Options{Journal: j})
 		d.now = func() time.Time { return now }
-		d.check = func(_ context.Context, t targets.Target) (journal.Check, bool) {
-			seen[t.Slug]++
+		d.check = func(_ context.Context, t2 targets.Target) (journal.Check, bool) {
+			if last := at[t2.Slug]; !last.IsZero() && now.Sub(last) < dailyEvery {
+				t.Errorf("%s was checked again after %v", t2.Slug, now.Sub(last))
+			}
+			seen[t2.Slug]++
 			now = now.Add(12 * time.Second)
-			return journal.Check{At: now, Status: "ok"}, true
+			at[t2.Slug] = now
+			return journal.Check{At: now, Status: "ok", Ms: 12000}, true
 		}
 		return d
 	}
 	d := fresh()
-	longest := time.Duration(0)
 	until := func(end time.Time) {
 		for now.Before(end) {
-			w := d.step(context.Background(), list)
-			longest = max(longest, w)
-			now = now.Add(w)
+			now = now.Add(d.step(context.Background(), list))
 		}
 	}
-	until(start.Add(10 * time.Hour))
-	if n := len(seen); n < 300 || n > 340 {
-		t.Errorf("%d servers after 10 hours of a 21.6 hour round", n)
-	}
+	// 700 servers at 14 seconds each is 2 hours 43 minutes, and the next round waits for 6 hours
+	until(start.Add(90 * time.Minute))
 	d = fresh() // the harness started again
 	h.give("h3.example")
-	until(start.Add(21*time.Hour + 40*time.Minute))
-	if len(seen) != 700 || seen["api"] != 1 {
-		t.Errorf("%d of 700 servers in the round, the API %d times", len(seen), seen["api"])
+	until(start.Add(5 * time.Hour))
+	if len(seen) != 700 || seen["api"] != 1 || seen["s0"] != 1 {
+		t.Errorf("%d of 700 servers in the round, the API %d times, the first %d", len(seen), seen["api"], seen["s0"])
 	}
-	twice := 0
-	for _, n := range seen {
-		if n > 1 {
-			twice++
-		}
+	r := journal.Rounds(state)
+	if len(r) != 1 || r[0].Servers != 700 || r[0].CheckMs != 700*12000 || !r[0].Started.Equal(start) {
+		t.Fatalf("the rounds kept: %+v", r)
 	}
-	if twice > 5 {
-		t.Errorf("%d checked twice in one round", twice)
+	if took := r[0].Ended.Sub(r[0].Started); took < 160*time.Minute || took > 170*time.Minute {
+		t.Errorf("the round took %v", took)
 	}
-	if longest > 2*time.Minute {
-		t.Errorf("the round waited %v between two checks", longest)
-	}
-	until(start.Add(45 * time.Hour))
-	for s, n := range seen {
-		if n < 2 {
-			t.Errorf("%s was checked %d times in two days", s, n)
-		}
+	until(start.Add(24 * time.Hour))
+	if n := seen["s0"]; n != 4 {
+		t.Errorf("a server was checked %d times in the day, not 4", n)
 	}
 	if got := journal.Checks(state); len(got) != 700 {
 		t.Errorf("%d checks kept", len(got))
+	}
+
+	// a list that takes longer than -daily: the next round starts as soon as this one is done
+	list = servers(3000) // 11 hours 40 minutes
+	from := now
+	idle := time.Duration(0)
+	for now.Before(from.Add(48 * time.Hour)) {
+		w := d.step(context.Background(), list)
+		if now.Sub(from) > 12*time.Hour { // once the longer list has been round
+			idle = max(idle, w)
+		}
+		now = now.Add(w)
+	}
+	if idle > dailyLeast {
+		t.Errorf("with a round longer than -daily it still waited %v", idle)
 	}
 }
 

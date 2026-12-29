@@ -181,6 +181,16 @@ func printStatus(w io.Writer, s stats.Stats, n int, now time.Time) {
 	if d := s.Daily; d != nil {
 		fmt.Fprintf(w, "daily    %s of %s checked in the last day, %d answered · %d of %s that worked before worked again · %d to test again for it · last %s\n",
 			thousands(int64(d.Checked)), plural(d.Servers, "server"), d.Answered, d.Worked, plural(d.Repeated, "call"), d.Changed, ago(now, d.Last))
+		if d.MedianMs > 0 {
+			fmt.Fprintf(w, "         a check takes %s in the middle, one in twenty %s or more\n", dur(d.MedianMs), dur(d.P95Ms))
+		}
+		if r := d.Round; r != nil {
+			fmt.Fprintf(w, "         this round: %s in %s\n", plural(r.Servers, "server"), dur(r.TookMs))
+		}
+		if len(d.Rounds) > 0 {
+			r := d.Rounds[0]
+			fmt.Fprintf(w, "         the last whole round: %s in %s, ended %s\n", plural(r.Servers, "server"), dur(r.TookMs), ago(now, r.Ended))
+		}
 	}
 
 	if c := s.Current; c != nil && s.Progress != nil {

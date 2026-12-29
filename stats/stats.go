@@ -11,6 +11,7 @@ package stats
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -193,8 +195,9 @@ type Today struct {
 	Statuses     map[string]int `json:"statuses"` // connect results today: ok | auth | unreachable | refused | error
 }
 
-// Daily is the daily round: every server on the list, opened once a day with no model, and the calls
-// that worked in its last explore made again. All but Servers and APIs count the last 24 hours.
+// Daily is the daily round: every server on the list, opened with no model, and the calls that worked
+// in its last explore made again, round after round. Servers and APIs are the list, Checked to Last
+// count each server's latest check when it's from the last 24 hours, and the rest say how long it takes.
 type Daily struct {
 	Servers  int       `json:"servers"`  // servers on the list
 	APIs     int       `json:"apis"`     // of those, plain HTTP APIs, and the rest are MCP servers
@@ -204,7 +207,34 @@ type Daily struct {
 	Worked   int       `json:"worked"`   // of those, worked again
 	Changed  int       `json:"changed"`  // servers the model tests again for it
 	Last     time.Time `json:"last"`
+	// MedianMs and P95Ms are over those checks' times, and Slowest are the ones that took longest
+	MedianMs int64       `json:"medianMs,omitempty"`
+	P95Ms    int64       `json:"p95Ms,omitempty"`
+	Slowest  []CheckTime `json:"slowest,omitempty"`
+	// Round is the round that's going, nil between two, and Rounds the finished ones, newest first
+	Round  *Round  `json:"round,omitempty"`
+	Rounds []Round `json:"rounds,omitempty"`
 }
+
+// CheckTime is how long one server's latest check took.
+type CheckTime struct {
+	Slug string `json:"slug"`
+	Ms   int64  `json:"ms"`
+}
+
+// Round is one time round the list: TookMs from its first check to its last, CheckMs the checks alone.
+type Round struct {
+	Started time.Time `json:"started"`
+	Ended   time.Time `json:"ended,omitzero"`
+	Servers int       `json:"servers"`
+	TookMs  int64     `json:"tookMs"`
+	CheckMs int64     `json:"checkMs"`
+}
+
+const (
+	slowestChecks = 10 // of the round's servers, named in the stats
+	roundsShown   = 8  // finished rounds in the stats, two days of them
+)
 
 // Result is one finished run, cut down to what the admin page shows.
 type Result struct {
@@ -376,6 +406,7 @@ func dailyRound(state string, list []targets.Target, t time.Time) *Daily {
 		return nil
 	}
 	var d Daily
+	var took []CheckTime
 	for _, x := range list {
 		d.Servers++
 		if x.OpenAPI != "" {
@@ -397,6 +428,25 @@ func dailyRound(state string, list []targets.Target, t time.Time) *Daily {
 		if c.At.After(d.Last) {
 			d.Last = c.At.UTC()
 		}
+		if c.Ms > 0 {
+			took = append(took, CheckTime{x.Slug, c.Ms})
+		}
+	}
+	if n := len(took); n > 0 {
+		slices.SortStableFunc(took, func(a, b CheckTime) int { return cmp.Compare(b.Ms, a.Ms) })
+		d.MedianMs, d.P95Ms = took[n/2].Ms, took[n/20].Ms
+		d.Slowest = took[:min(n, slowestChecks)]
+	}
+	rounds := journal.Rounds(state)
+	for i := len(rounds) - 1; i >= 0 && len(d.Rounds) < roundsShown; i-- {
+		r := Round{Started: rounds[i].Started, Ended: rounds[i].Ended, Servers: rounds[i].Servers, CheckMs: rounds[i].CheckMs}
+		if r.Ended.IsZero() {
+			r.TookMs = max(t.Sub(r.Started).Milliseconds(), 0)
+			d.Round = &r
+			continue
+		}
+		r.TookMs = r.Ended.Sub(r.Started).Milliseconds()
+		d.Rounds = append(d.Rounds, r)
 	}
 	return &d
 }

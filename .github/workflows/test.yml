@@ -17,3 +17,8 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - run: bash -n install.sh build.sh models/fetch.sh models/install.sh
+      # letme's clients (clients/letme), with the Python and Node the runner comes with
+      - run: python3 -m unittest
+        working-directory: clients/letme
+      - run: node --test
+        working-directory: clients/letme

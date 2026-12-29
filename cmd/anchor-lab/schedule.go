@@ -32,6 +32,10 @@ const (
 // timedOK is how many calls that worked the site wants before it scores a server's speed.
 const timedOK = 3
 
+// lockedAsk is the longest a server that has always wanted a key goes without a model looking at it. The
+// site scores the last 30 days, so a tool that opened where the calls don't look is found inside them.
+const lockedAsk = 28 * 24 * time.Hour
+
 func whatFound(r journal.Result) found {
 	callable := r.Tools - r.ToolsRefused
 	switch {
@@ -57,6 +61,10 @@ type lastTest struct {
 	answered string    // the tools that answered, by name
 	same     int       // tests in a row, this one included, that found the same tools answering
 	since    time.Time // when the first of those ended
+
+	keyed int       // tests in a row, this one included, where every call wanted a key we don't have
+	first time.Time // when the first of those ended
+	asked time.Time // when the model last wrote programs for it
 }
 
 // settled says the last few tests agree, so another one soon would only say it again.
@@ -82,12 +90,13 @@ type schedule struct {
 	most   time.Duration // the longest a test stands
 	by     map[[2]string]lastTest
 	any    map[string]lastTest             // tests that ended before a model was asked, which stand for every model
+	open   map[string]bool                 // servers a tool of which has ever answered, whichever model asked
 	broken map[string]time.Time            // when the box last failed under a server's test
 	check  func(slug string) journal.Check // its latest check in the daily round (daily.go), nil for none
 }
 
 func newSchedule(most time.Duration) *schedule {
-	return &schedule{most: most, by: map[[2]string]lastTest{}, any: map[string]lastTest{}, broken: map[string]time.Time{}}
+	return &schedule{most: most, by: map[[2]string]lastTest{}, any: map[string]lastTest{}, open: map[string]bool{}, broken: map[string]time.Time{}}
 }
 
 // note takes a result as it was written. A connection that went on to be explored says nothing: the
@@ -95,7 +104,24 @@ func newSchedule(most time.Duration) *schedule {
 func (s *schedule) note(r journal.Result) {
 	t := lastTest{ended: r.Ended, found: whatFound(r), shut: r.Task == "connect" && r.Status != "ok",
 		answered: answeredBy(r), same: 1, since: r.Ended}
+	if r.Task == "explore" {
+		if r.ToolsOK > 0 {
+			s.open[r.Slug] = true
+		}
+		if r.Turns > 0 {
+			t.asked = r.Ended
+		}
+		if r.Status == "auth" && !r.Key {
+			t.keyed, t.first = 1, r.Ended
+		}
+	}
 	follow := func(before lastTest) lastTest {
+		if t.asked.IsZero() {
+			t.asked = before.asked
+		}
+		if t.keyed > 0 && before.keyed > 0 {
+			t.keyed, t.first = before.keyed+1, before.first
+		}
 		if t.found == foundNone && before.found == foundNone && !before.ended.IsZero() {
 			t.agreed = before.agreed || day(before.ended) != day(t.ended)
 		}
@@ -154,6 +180,14 @@ func (s *schedule) dueAt(t targets.Target, model string) time.Time {
 		at = b.Add(againBroken)
 	}
 	return at
+}
+
+// locked says a server's next test can ask it with no model whether it still wants a key: it has in the
+// last three tests at least, on two days or more, no tool of it has ever answered, and the model has
+// looked at it in the last four weeks.
+func (s *schedule) locked(slug, model string, now time.Time) bool {
+	l := s.by[[2]string{slug, model}]
+	return l.keyed >= settledAt && day(l.first) != day(l.ended) && !s.open[slug] && now.Sub(l.asked) < lockedAsk
 }
 
 // due is the servers to test now, in order: the reviewed listings before the index, and in each the

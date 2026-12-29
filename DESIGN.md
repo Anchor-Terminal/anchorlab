@@ -75,6 +75,28 @@ small, they use the standard library only, and they treat everything above as da
   status, `auth`; after two of them with nothing that worked, the gateway stops sending that server
   calls for the run and tells the program why; and a run where every call came back that way has
   status `auth` and outcome `none`, not `failure`.
+- **A server that wants a key costs the model one program, and then none (29 December 2026).** Vlad: "are
+  we the most efficent in our tasks, it seems to use a lot of gpu to just get though some basic
+  thing,s", then "yeah go for it". Read from the site's results, 297 of the 1,221 tests from 22 to 29
+  December found a server that wants a key, and took a fifth of the box's time: about four minutes each, for
+  two calls.
+  - *The gateway stopped and the loop didn't.* After the second refusal nothing more is sent, but the model
+    was asked for the next program, told in one message to write it and to reply DONE. A model that kept
+    trying had all 12 of its replies. Now the test ends there (`Session.Keyed`). It can't change a result,
+    since no call would have been sent.
+  - *A server known to be locked is asked without the model* (`stillLocked`): one call each to two to six
+    tools that change nothing and need no arguments, spread over its list. All turned down for want of a
+    key is the result it had, with `turns` 0. Any other answer from any of them, and the model has
+    the server, with those calls forgotten.
+  - *Known to be locked* is three tests in a row, on two days or more, no tool of it ever having answered,
+    and the model having looked in the last four weeks (`schedule.locked`). The site scores the last 30 days,
+    so a tool that opened where the calls don't look is found inside them. By 29 December that's 161 of the 964.
+  - *The model does it whatever the history* when there's a key for the server, or when somebody asked for the test.
+  - *Rejected:* making the same two calls again. 72 of the listings had said "you need a key" in one test
+    and something else in another. On a server where some tools are open and some aren't, two refusals first
+    decide the test, and repeating them would have kept such a server at nothing.
+  - *Still so:* the second refusal ends a test with the model too, so a server like that can come out at nothing on
+    a day the program starts with the wrong tools. Changing it moves scores, so it's a decision of its own.
 - **The program sees what the server said.** A tool's error text and the body of an HTTP error
   come back in the reply's `Error`, which the SDK documents as why the call failed. Before, `Error`
   held a fixed phrase and the text sat in `Text`, so a model printing `Error` never saw "missing
@@ -1652,6 +1674,7 @@ real run, because the page should be shaped by what the results look like.
 | Tools described in one message, and characters of their descriptions and schemas | 40, 60,000 | `batchTools`, `batchChars` in `agent/agent.go` |
 | One tool's description, and its schema, as the model reads them | 500 and 3,000 characters | `block` in `agent/agent.go` |
 | Tries at one tool | 3 | `Attempts` |
+| Tools a locked server is asked about without the model, tests that make it one, and the longest without the model | 2 to 6, 3 in a row on two days, 28 days | `lockedLeast`, `lockedMost`, `settledAt`, `lockedAsk` |
 | Calls to one tool held back because their arguments don't fit its schema, and arguments one of them is told about | 2, 5 | `gateway.HeldBack`, `maxMisfits` |
 | A program's build, and its run | 3 min, 90 s (2 min at most) | `buildLimit`, `JobTimeout`, `maxRunLimit` |
 | A program, and what's kept of its output | 256 KB, 64 KB | `maxSource`, `maxOutput` in `cell.go` |

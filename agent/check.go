@@ -92,7 +92,8 @@ func Check(ctx context.Context, o Options, t targets.Target) (c journal.Check, o
 		}
 		c.At = time.Now().UTC()
 	}
-	o.Journal.Event("", "check.end", map[string]any{"slug": t.Slug, "status": c.Status, "tools": c.Tools, "repeated": c.Repeated, "worked": c.Worked, "changed": c.Changed, "ms": time.Since(started).Milliseconds()})
+	c.Ms = max(time.Since(started).Milliseconds(), 1)
+	o.Journal.Event("", "check.end", map[string]any{"slug": t.Slug, "status": c.Status, "tools": c.Tools, "repeated": c.Repeated, "worked": c.Worked, "changed": c.Changed, "ms": c.Ms})
 	return c, true
 }
 

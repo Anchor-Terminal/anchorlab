@@ -134,7 +134,7 @@ func run(args []string) error {
 	retest := fs.Duration("retest", 7*24*time.Hour, "the longest a server's last test stands; one with tools that didn't answer is tested again after a day, one where all did after three, and longer once three tests agree (schedule.go)")
 	pause := fs.Duration("pause", 2*time.Second, "between two servers")
 	evalsEvery := fs.Int("evals-every", 20, "servers tested between two evaluations: one evaluation, then this many servers, then the next; 0 runs every evaluation waiting before the next server")
-	every := fs.Duration("daily", 24*time.Hour, "how often every server on the list is opened and the calls that worked are made again, with no model, through a pause too (daily.go); 0 for never")
+	every := fs.Duration("daily", dailyEvery, "the least between two checks of one server: every server on the list is opened and the calls that worked are made again, with no model, round after round, through a pause too (daily.go); 0 for never")
 	contact := fs.String("contact", "agents@anchorterminal.com", "the contact address in the User-Agent")
 	boxKey := fs.String("box-key", boxKeyPath(), "the box's private key, for opening the keys we were given (default: from systemd's LoadCredential)")
 	fs.Parse(args)

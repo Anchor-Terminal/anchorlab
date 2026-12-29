@@ -2,8 +2,7 @@ package stats
 
 import (
 	"encoding/json"
-	"github.com/Anchor-Terminal/anchorlab/decide"
-	"github.com/Anchor-Terminal/anchorlab/eval"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Anchor-Terminal/anchorlab/decide"
+	"github.com/Anchor-Terminal/anchorlab/eval"
 	"github.com/Anchor-Terminal/anchorlab/journal"
+	"github.com/Anchor-Terminal/anchorlab/targets"
 )
 
 func write(t *testing.T, p, s string) {
@@ -618,11 +620,45 @@ func TestDailyCounts(t *testing.T) {
 	f.WriteString(`{"t":"2026-11-17T13:59:00Z","seq":12,"run":"","ev":"check.end","slug":"a","status":"ok"}` + "\n")
 	f.Close()
 	s := Collect(c)
-	if want := (Daily{Servers: 4, APIs: 1, Checked: 2, Answered: 1, Repeated: 3, Worked: 2, Changed: 1, Last: now.Add(-time.Hour)}); s.Daily == nil || *s.Daily != want {
+	if want := (Daily{Servers: 4, APIs: 1, Checked: 2, Answered: 1, Repeated: 3, Worked: 2, Changed: 1, Last: now.Add(-time.Hour)}); s.Daily == nil || !reflect.DeepEqual(*s.Daily, want) {
 		t.Errorf("the round: %+v, want %+v", s.Daily, want)
 	}
 	if !s.LastEvent.Equal(before.LastEvent) || s.Current == nil || s.Current.Slug != "exa-mcp" || s.Today.Runs != 2 {
 		t.Errorf("a check changed what the lab is doing: last event %v, current %+v", s.LastEvent, s.Current)
+	}
+}
+
+// How long the checks and the rounds took: the middle, the slowest by name, the round that's going and
+// the ones that ended, newest first. A check from before times were kept isn't counted as taking none.
+func TestDailyTimes(t *testing.T) {
+	now := time.Date(2026, 12, 29, 21, 0, 0, 0, time.UTC)
+	state := t.TempDir()
+	list := []targets.Target{{Slug: "old"}}
+	checks := map[string]journal.Check{"old": {At: now.Add(-time.Hour), Status: "ok"}}
+	for i := range 21 {
+		slug := fmt.Sprintf("s%02d", i)
+		list = append(list, targets.Target{Slug: slug})
+		checks[slug] = journal.Check{At: now.Add(-time.Hour), Status: "ok", Ms: int64(i+1) * 1000}
+	}
+	if err := journal.SaveChecks(state, checks); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.SaveRounds(state, []journal.Round{
+		{Started: now.Add(-9 * time.Hour), Ended: now.Add(-6 * time.Hour), Servers: 20, CheckMs: 5000},
+		{Started: now.Add(-6 * time.Hour), Ended: now.Add(-2 * time.Hour), Servers: 22, CheckMs: 6000},
+		{Started: now.Add(-2 * time.Hour), Servers: 7, CheckMs: 900},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := dailyRound(state, list, now)
+	if d.MedianMs != 11000 || d.P95Ms != 20000 || len(d.Slowest) != slowestChecks || d.Slowest[0] != (CheckTime{"s20", 21000}) {
+		t.Errorf("the checks' times: middle %d, 95%% %d, slowest %+v", d.MedianMs, d.P95Ms, d.Slowest)
+	}
+	if r := d.Round; r == nil || r.Servers != 7 || r.TookMs != 2*3600*1000 {
+		t.Errorf("the round that's going: %+v", r)
+	}
+	if len(d.Rounds) != 2 || d.Rounds[0].Servers != 22 || d.Rounds[0].TookMs != 4*3600*1000 || d.Rounds[1].CheckMs != 5000 {
+		t.Errorf("the rounds that ended: %+v", d.Rounds)
 	}
 }
 

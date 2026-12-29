@@ -59,6 +59,10 @@ small, they use the standard library only, and they treat everything above as da
   followed. The environment's proxy is never used. No header, cookie or credential comes from the
   model or the program: the only key the gateway sends is one we were given for that server,
   which the box opens itself (below).
+- **It calls over IPv4 when the server has it.** A company can let in only the addresses it knows, so
+  the site tells one that gives the lab a key which IPv4 address its calls come from. Go tries IPv6
+  first when a host has both, and those calls would come from another address and be turned away. A
+  host with IPv6 alone is still reached. One whose IPv4 doesn't answer isn't tried over IPv6.
 - **Tools that change something are never called.** One the server marks destructive, or marks
   as not read-only (`readOnlyHint: false`), is listed in the result as not called, and so is one
   named like a change (`create_`, `delete_`, `send_`, `submit_`, `pay_` and the rest of the list

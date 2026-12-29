@@ -286,6 +286,34 @@ func guard(network, address string, _ syscall.RawConn) error {
 	return fmt.Errorf("%w: %s", errNotPublic, ap.Addr())
 }
 
+// dialer makes a connection, as net.Dialer.DialContext does.
+type dialer func(ctx context.Context, network, address string) (net.Conn, error)
+
+// ipv4First connects over IPv4 to any host that has an IPv4 address, and over IPv6 only to one that
+// has none. A company that lets in only addresses it knows is told the one IPv4 address the lab
+// calls from, and a call that went over IPv6 because the host has both would be turned away. A host
+// whose IPv4 doesn't answer isn't tried over IPv6: that would be a call from an address nobody was told.
+func ipv4First(dial dialer) dialer {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		if network != "tcp" {
+			return dial(ctx, network, address)
+		}
+		c, err := dial(ctx, "tcp4", address)
+		if err != nil && noIPv4(err) && ctx.Err() == nil {
+			return dial(ctx, "tcp6", address)
+		}
+		return c, err
+	}
+}
+
+// noIPv4 says a connection failed because the host has no IPv4 address: DNS has none for it, or the
+// address is an IPv6 one.
+func noIPv4(err error) bool {
+	var dns *net.DNSError
+	var addr *net.AddrError
+	return errors.As(err, &dns) && dns.IsNotFound || errors.As(err, &addr)
+}
+
 // NewClient is the HTTP client every request to a server under test goes through.
 func NewClient(timeout time.Duration) *http.Client {
 	d := &net.Dialer{Timeout: 15 * time.Second, Control: guard}
@@ -293,7 +321,7 @@ func NewClient(timeout time.Duration) *http.Client {
 		Timeout: timeout,
 		Transport: &http.Transport{
 			Proxy:                  nil, // never the environment's proxy
-			DialContext:            d.DialContext,
+			DialContext:            ipv4First(d.DialContext),
 			TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
 			TLSHandshakeTimeout:    15 * time.Second,
 			ResponseHeaderTimeout:  timeout,

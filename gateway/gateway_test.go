@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -427,5 +429,42 @@ func TestCallBudget(t *testing.T) {
 		if got := CallBudget(c.callable, c.tries); got != c.want {
 			t.Errorf("%d tools, %d tries: %d calls, want %d", c.callable, c.tries, got, c.want)
 		}
+	}
+}
+
+// A host with an IPv4 address is only ever called over IPv4, which is the address a company is told
+// to let in, and one with IPv6 alone is still reached.
+func TestIPv4First(t *testing.T) {
+	noA := &net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", IsNotFound: true}}
+	for _, c := range []struct {
+		what string
+		v4   error
+		want string
+	}{
+		{"both", nil, "tcp4"},
+		{"IPv6 alone", noA, "tcp4 tcp6"},
+		{"an IPv6 address", &net.OpError{Op: "dial", Err: &net.AddrError{Err: "no suitable address found"}}, "tcp4 tcp6"},
+		{"IPv4 that doesn't answer", &net.OpError{Op: "dial", Err: errors.New("connection refused")}, "tcp4"},
+		{"IPv4 that isn't public", &net.OpError{Op: "dial", Err: errNotPublic}, "tcp4"},
+		{"DNS that didn't answer", &net.OpError{Op: "dial", Err: &net.DNSError{Err: "timeout", IsTimeout: true}}, "tcp4"},
+	} {
+		var tried []string
+		_, err := ipv4First(func(_ context.Context, network, _ string) (net.Conn, error) {
+			tried = append(tried, network)
+			if network == "tcp4" {
+				return nil, c.v4
+			}
+			return nil, nil
+		})(context.Background(), "tcp", "example.com:443")
+		if got := strings.Join(tried, " "); got != c.want {
+			t.Errorf("%s: tried %s, not %s", c.what, got, c.want)
+		}
+		if c.want == "tcp4" && err != c.v4 {
+			t.Errorf("%s: %v", c.what, err)
+		}
+	}
+	// what Go's own dialer says of an address with no IPv4 is one of the errors above
+	if _, err := (&net.Dialer{}).DialContext(context.Background(), "tcp4", "[::1]:1"); err == nil || !noIPv4(err) {
+		t.Errorf("an IPv6 address over tcp4: %v", err)
 	}
 }

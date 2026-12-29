@@ -1617,6 +1617,18 @@ small, they use the standard library only, and they treat everything above as da
   - *One at a time, three waiting.* More are told to come back at once. The site falls back to its
     word search, which is better than a person waiting a minute.
 
+- **letme's clients live here (29 December 2026).** letme (letme.dev) picks a tool for a job, and it
+  has a client each for Python, JavaScript and Go. Its own grade asked for them with tests anyone can
+  read, and the site's repository is private. Vlad: "the lab one sis public so we can just put it
+  there". They're in `clients/letme/`, with nothing to do with the harness, which doesn't import them.
+  - *This copy is the one to change.* letme.dev serves a copy of each file at `/sdk/`, built into its
+    server. A change is made here first, with its test, then copied. `letme-clients.yml` compares the
+    two once a week and fails when they differ.
+  - *The tests never call letme.dev.* Each client runs against a stub that answers as letme does, so a
+    pull request passes or fails on the client alone.
+  - *Python and Node in the workflow only.* They're what GitHub's runner comes with. Nothing on the box
+    needs either, and the clients use only each language's standard library.
+
 ## How it gets to the site
 
 Three steps. The first is built. The other two are designed here and built after a first
@@ -1725,6 +1737,7 @@ real run, because the page should be shaped by what the results look like.
 - `systemd`, `install.sh`: the units and the one script root runs on the box.
 - `MODELS.md`, `models/`: the models, their pinned files, the server's presets, and the scripts that
   fetch them and set the server up.
+- `clients/letme`: letme's clients in Python, JavaScript and Go, and their tests. Not part of the harness.
 - `private/`: ignored by git; our results, settings and notes.
 - `build.sh`: vet, test and build, with a private bench set or without.
 

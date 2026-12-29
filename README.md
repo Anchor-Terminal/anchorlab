@@ -17,6 +17,9 @@ been given a key for (Keys, below).
 
 Go, standard library only. MIT licence.
 
+The clients for [letme](https://letme.dev), which picks a tool for a job, are here too:
+[clients/letme](clients/letme).
+
 ## What it runs on, and why
 
 One machine for now: a Minisforum MS-S1 Max, with an AMD Ryzen AI Max+ 395 (Strix Halo), 128 GB of

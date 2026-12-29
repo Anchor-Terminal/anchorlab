@@ -1,0 +1,18 @@
+name: letme clients
+# Once a week: the clients letme.dev serves are the ones here, which are the ones with tests.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  same:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          for f in letme.py letme.mjs letme.go; do
+            curl -fsS -o "/tmp/$f" "https://letme.dev/sdk/$f"
+            diff "/tmp/$f" "clients/letme/$f"
+          done

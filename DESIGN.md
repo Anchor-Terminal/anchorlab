@@ -1128,6 +1128,11 @@ small, they use the standard library only, and they treat everything above as da
   service needs no read of the models folder. A model from a preset of our own isn't in the list
   and has no size. It's a field added beside the others, so `anchor-lab-stats/1` stays: nothing
   that was there changes meaning.
+- **The stats say which model is loaded.** Vlad, 28 December 2026: "how can i see on the lab which
+  decision models is running and which ai model is running, need it more visible at the top". `model`
+  is the lab's own, and a retest, an evaluation or a decision run uses another. `loaded` is what
+  the model server says is in memory, from the same list `models` is read from, a decision model
+  being measured included. It's a field added beside the others, so `anchor-lab-stats/1` stays.
 - **The box signs what it tells the site.** With the command secret set, the stats, the results
   and a transcript carry an HMAC over the version, the time, the path and the body. The stats are
   where the site learns the box's public key, so an unsigned one would let another machine on the

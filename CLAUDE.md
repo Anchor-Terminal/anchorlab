@@ -16,6 +16,9 @@ private bench set.
   `anchor-lab-judge/1` and `anchor-lab-verdict/1` (`judge/judge.go`), `anchor-lab-ask/1` and
   `anchor-lab-answer/1` (`ask/ask.go`). A change
   to what a field means is a new version, and the site's side changes in the same breath.
+- A stranger's text goes to a model's server through `plain/` and no other way: `brain` and `ask` do
+  it on the way out, and `TestEveryWayToAskAModel` fails when code asks a model somewhere new. A
+  name from a server is one line (`plain.Line`) wherever the harness writes it, a terminal included.
 - What leaves the box in a result or the stats is numbers and words from fixed lists. A field that
   would carry a tool's description, an error message or a model's words doesn't go in either. The
   one exception is a run's transcript, sent signed to the site on request for an admin to read,

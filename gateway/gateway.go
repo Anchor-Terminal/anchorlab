@@ -8,6 +8,7 @@
 //     refused whatever DNS or a redirect says), and no redirects followed;
 //   - a cap on every answer's size and time, on the calls a run makes and on how often;
 //   - tools that say they change something, or are named like it, are never called;
+//   - an address on the lab's own network isn't one it calls, public or not;
 //   - no header, cookie or credential ever comes from the code or the model.
 //
 // The numbers in a result (calls, errors, latency) are counted here, not reported by the model.
@@ -18,6 +19,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,6 +35,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Anchor-Terminal/anchorlab/plain"
 )
 
 // Limits bound one run against one server.
@@ -105,7 +109,24 @@ var protocolDate = regexp.MustCompile(`^20[0-9]{2}-[0-9]{2}-[0-9]{2}$`)
 // mutating is how a tool that changes something tends to be named, for servers that don't say. A
 // tool the server marks read-only is called whatever its name; one it marks destructive, or marks
 // as not read-only, never is.
-var mutating = regexp.MustCompile(`(?i)(^|[_.\-/])(create|delete|remove|update|write|send|submit|post|publish|pay|purchase|buy|order|book|cancel|transfer|deploy|execute|exec|run|insert|upsert|drop|invite|upload|edit|set|add|put|patch|register|subscribe|unsubscribe|email|sms|call|tweet|reply|comment|commit|push|merge|approve|sign|mint|swap|trade|withdraw|deposit)([_.\-/]|$)`)
+//
+// The first list is refused wherever it is in a name. The second, words that are as often the name
+// of a thing (get_archive, search_grants), only as a name's first word.
+var mutating = regexp.MustCompile(`(?i)(^|[_.\-/])(create|delete|remove|update|write|send|submit|post|publish|pay|purchase|buy|order|book|cancel|transfer|deploy|execute|exec|run|insert|upsert|drop|invite|upload|edit|set|add|put|patch|register|subscribe|unsubscribe|email|sms|call|tweet|reply|comment|commit|push|merge|approve|sign|mint|swap|trade|withdraw|deposit|destroy|erase|wipe|purge|revoke|rename|reset|refund|modify|enable|disable|terminate|shutdown|reboot|restart|uninstall|overwrite|truncate|rollback|impersonate|logout|unassign|unstake)([_.\-/]|$)`)
+var mutatingFirst = regexp.MustCompile(`(?i)^(install|grant|assign|move|save|close|share|message|notify|broadcast|trigger|import|ban|kill|stop|archive|unarchive|restore|charge|checkout|replace|stake|burn|vote|follow|unfollow|launch|schedule|lock|unlock|pin|unpin|mute|unmute|block|unblock)([_.\-/]|$)`)
+
+var (
+	wordStart = regexp.MustCompile(`([a-z0-9])([A-Z])`)   // sendEmail
+	wordAfter = regexp.MustCompile(`([A-Z])([A-Z][a-z])`) // postHTTPMessage
+	notWord   = regexp.MustCompile(`[^A-Za-z0-9_.\-/]+`)  // send email
+)
+
+// changes says whether a tool's name says it changes something, however it joins its words.
+func changes(name string) bool {
+	words := notWord.ReplaceAllString(name, "_")
+	words = wordAfter.ReplaceAllString(wordStart.ReplaceAllString(words, "${1}_$2"), "${1}_$2")
+	return mutating.MatchString(name) || mutating.MatchString(words) || mutatingFirst.MatchString(words)
+}
 
 // Callable says whether the lab calls this tool, and why not when it doesn't.
 func Callable(t Tool) (bool, string) {
@@ -133,7 +154,7 @@ func changePolicy(t Tool) (bool, string) {
 			return false, "the server marks it as changing something"
 		}
 	}
-	if mutating.MatchString(t.Name) {
+	if changes(t.Name) {
 		return false, "its name says it changes something"
 	}
 	return true, ""
@@ -248,6 +269,11 @@ func PublicAddr(a netip.Addr) bool {
 	}
 	if a.Is6() {
 		b := a.As16()
+		// 2000::/3 is all of IPv6 that's given out to anyone, and NAT64's prefix is the one way
+		// outside it to the same internet
+		if !nat64.Contains(a) && !given.Contains(a) {
+			return false
+		}
 		// an IPv4 address inside NAT64 (64:ff9b::/96) or 6to4 (2002::/16) is judged as that address
 		if nat64.Contains(a) {
 			return PublicAddr(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}))
@@ -260,13 +286,14 @@ func PublicAddr(a netip.Addr) bool {
 }
 
 var (
+	given     = netip.MustParsePrefix("2000::/3")
 	nat64     = netip.MustParsePrefix("64:ff9b::/96")
 	sixToFour = netip.MustParsePrefix("2002::/16")
 	reserved  = func() []netip.Prefix {
 		var out []netip.Prefix
 		for _, s := range []string{
-			"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4",
-			"64:ff9b:1::/48", "100::/64", "2001::/23", "2001:db8::/32", "fc00::/7", "fec0::/10",
+			"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4",
+			"64:ff9b:1::/48", "100::/64", "2001::/23", "2001:db8::/32", "3fff::/20", "fc00::/7", "fec0::/10",
 		} {
 			out = append(out, netip.MustParsePrefix(s))
 		}
@@ -280,10 +307,42 @@ func guard(network, address string, _ syscall.RawConn) error {
 	if err != nil {
 		return fmt.Errorf("%w: %s", errNotPublic, address)
 	}
-	if PublicAddr(ap.Addr()) || (allowLoopback && ap.Addr().Unmap().IsLoopback()) {
+	if PublicAddr(ap.Addr()) && !ownNetwork(ap.Addr()) || (allowLoopback && ap.Addr().Unmap().IsLoopback()) {
 		return nil
 	}
 	return fmt.Errorf("%w: %s", errNotPublic, ap.Addr())
+}
+
+// ownNetwork says whether an IPv6 address is on the network this machine is on. IPv6 gives every
+// device in a building an address on the public internet, so PublicAddr can't tell a stranger's
+// server from the lab's neighbour, and a name can resolve to either. Whatever shares the first 48
+// bits with the address the lab would call from is taken for a neighbour: a home or an office is
+// seldom given more, and where it's given less, the cost is a server at the same provider left untested.
+func ownNetwork(a netip.Addr) bool {
+	if a = a.Unmap(); !a.Is6() {
+		return false
+	}
+	from, ok := localAddr(a)
+	if !ok {
+		return false
+	}
+	mine, err := from.Prefix(48)
+	return err == nil && mine.Contains(a)
+}
+
+// localAddr is the address this machine would call a from. Nothing is sent: a UDP socket learns it
+// when it's given somewhere to send to. A var for the tests.
+var localAddr = func(a netip.Addr) (netip.Addr, bool) {
+	c, err := net.DialUDP("udp6", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(a, 443)))
+	if err != nil {
+		return netip.Addr{}, false // no way there over IPv6, so the connection fails too
+	}
+	defer c.Close()
+	from, ok := c.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		return netip.Addr{}, false
+	}
+	return from.AddrPort().Addr().WithZone(""), true
 }
 
 // dialer makes a connection, as net.Dialer.DialContext does.
@@ -430,18 +489,42 @@ func ClientToken(ctx context.Context, tokenURL, clientID, clientSecret, scope, u
 }
 
 // secretForms is a key in the forms it's likely to come back in: the whole value, the part after a
-// prefix such as "Bearer ", and both as JSON and an address would write them.
+// prefix such as "Bearer ", the name and password inside a Basic one, and each as JSON, an address
+// and base64 would write it. The longest come first, so none is blanked in part.
 func secretForms(raw string) (out [][]byte) {
 	forms := []string{raw}
-	if _, after, ok := strings.Cut(raw, " "); ok {
+	if kind, after, ok := strings.Cut(raw, " "); ok {
 		forms = append(forms, after)
+		if b, err := base64.StdEncoding.DecodeString(after); err == nil && strings.EqualFold(kind, "basic") {
+			forms = append(forms, string(b))
+			if name, pass, ok := strings.Cut(string(b), ":"); ok {
+				forms = append(forms, pass)
+				if len(name) >= 16 { // the key itself, for an API that takes it as the name and no password
+					forms = append(forms, name)
+				}
+			}
+		}
 	}
+	seen := map[string]bool{}
 	for _, f := range forms {
 		j, _ := json.Marshal(f)
-		out = append(out, []byte(f), j[1:len(j)-1], []byte(url.QueryEscape(f)))
+		q, p := url.QueryEscape(f), url.PathEscape(f)
+		for _, w := range []string{f, string(j[1 : len(j)-1]), q, p, lowerHex(q), lowerHex(p),
+			base64.RawStdEncoding.EncodeToString([]byte(f)), base64.RawURLEncoding.EncodeToString([]byte(f))} {
+			if !seen[w] {
+				seen[w] = true
+				out = append(out, []byte(w))
+			}
+		}
 	}
+	sort.SliceStable(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
 	return out
 }
+
+var percent = regexp.MustCompile(`%[0-9A-F]{2}`)
+
+// lowerHex is an escaped address with its escapes in small letters, as some servers write them.
+func lowerHex(s string) string { return percent.ReplaceAllStringFunc(s, strings.ToLower) }
 
 // redact blanks the key out of what a server sent, in the forms it's likely to come back in.
 func (s *Session) redact(b []byte) []byte {
@@ -451,6 +534,56 @@ func (s *Session) redact(b []byte) []byte {
 		}
 	}
 	return b
+}
+
+// blank is redact for JSON, done to what its strings say and not to how they're written: JSON has
+// many ways to write one character, and a key with a slash in it comes back from PHP as another
+// string of bytes. What holds no key is left as it was.
+func (s *Session) blank(raw json.RawMessage) json.RawMessage {
+	if len(s.secrets) == 0 {
+		return raw
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var v any
+	if d.Decode(&v) != nil {
+		return raw
+	}
+	found := false
+	clean := func(t string) string {
+		b := string(s.redact([]byte(t)))
+		found = found || b != t
+		return b
+	}
+	var walk func(v any) any
+	walk = func(v any) any {
+		switch x := v.(type) {
+		case string:
+			return clean(x)
+		case []any:
+			for i := range x {
+				x[i] = walk(x[i])
+			}
+		case map[string]any:
+			out := make(map[string]any, len(x))
+			for k, e := range x {
+				out[clean(k)] = walk(e)
+			}
+			return out
+		}
+		return v
+	}
+	v = walk(v)
+	if !found {
+		return raw
+	}
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if e.Encode(v) != nil {
+		return json.RawMessage(`"[an answer with the key in it was left out]"`)
+	}
+	return bytes.TrimSpace(b.Bytes())
 }
 
 // OpenWith is Open over a client of the caller's. Only the bench may use it, with a client that
@@ -522,10 +655,36 @@ func open(ctx context.Context, rawURL, userAgent string, lim Limits, client *htt
 		}
 	}
 	s.ListMs = int(time.Since(start).Milliseconds())
+	tools = eachOnce(tools)
 	for _, t := range tools {
 		s.tools[t.Name] = t
 	}
 	return s, tools, nil
+}
+
+// maxTools is the most tools of one server the lab reads. The biggest lists it has met have a few
+// hundred.
+const maxTools = 2000
+
+// eachOnce is a server's list with every name in it once. When a name is listed twice, a listing
+// the lab wouldn't call is the one kept: the server says somewhere that the tool changes something.
+func eachOnce(tools []Tool) []Tool {
+	at := map[string]int{}
+	out := tools[:0:0]
+	for _, t := range tools {
+		if i, twice := at[t.Name]; twice {
+			if ok, _ := Callable(t); !ok {
+				out[i] = t
+			}
+			continue
+		}
+		if len(out) == maxTools {
+			break
+		}
+		at[t.Name] = len(out)
+		out = append(out, t)
+	}
+	return out
 }
 
 // Close ends the session on the server, if it gave one. Best effort.
@@ -566,7 +725,7 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 	}
 	if ok, why := Callable(t); !ok {
 		if s.api != nil {
-			why = "it isn't a GET, and the lab sends nothing that could change something"
+			why = "it isn't a GET, or its name says it changes something, and the lab sends nothing that could"
 		}
 		return fail("refused", "the lab doesn't call this tool: "+why)
 	}
@@ -584,6 +743,13 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 		// a change tool is only ever called in its dry run, set here whatever the program sent
 		if obj == nil {
 			obj = map[string]json.RawMessage{}
+		}
+		// and the only one of its name: many servers read JSON's keys without minding their case,
+		// Go's among them, and take the last, so a "dryrun": false beside it would undo it
+		for k := range obj {
+			if strings.EqualFold(k, "dryRun") {
+				delete(obj, k)
+			}
 		}
 		obj["dryRun"] = json.RawMessage("true")
 		c.DryRun = true
@@ -836,12 +1002,13 @@ func (s *Session) rpc(ctx context.Context, method string, params any) (json.RawM
 	// what the server said with an error status, cut short and made printable, so the model can read
 	// "missing API key" or "invalid parameter x" rather than a bare number
 	said := ""
+	whole := []byte(s.blank(raw))
 	if b := strings.TrimSpace(strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f {
 			return ' '
 		}
 		return r
-	}, string(raw))); b != "" {
+	}, string(whole))); b != "" {
 		said = ": " + Short(b, 400)
 	}
 	switch {
@@ -860,9 +1027,9 @@ func (s *Session) rpc(ctx context.Context, method string, params any) (json.RawM
 		return nil, meta, &ErrStatus{"error", "no JSON-RPC answer to the request in what came back"}
 	}
 	if msg.Error != nil {
-		return nil, meta, &ErrStatus{"error", fmt.Sprintf("JSON-RPC error %d: %s", msg.Error.Code, Short(msg.Error.Message, 300))}
+		return nil, meta, &ErrStatus{"error", fmt.Sprintf("JSON-RPC error %d: %s", msg.Error.Code, Short(string(s.redact([]byte(msg.Error.Message))), 300))}
 	}
-	return msg.Result, meta, nil
+	return s.blank(msg.Result), meta, nil
 }
 
 type rpcMessage struct {
@@ -989,7 +1156,7 @@ func CutNote(calls []Call, max int) string {
 			parts = append(parts, fmt.Sprintf("and %d more tools", len(names)-i))
 			break
 		}
-		parts = append(parts, fmt.Sprintf("%s (%d more characters)", clip(n, 96), left[n]))
+		parts = append(parts, fmt.Sprintf("%s (%d more characters)", clip(plain.Line(n), 96), left[n]))
 	}
 	return fmt.Sprintf("A program is handed the first %d characters of a tool's answer, and these were longer: %s. Their Result's Cut says by how much. Ask the tool for less: a smaller page, a limit, fewer fields.\n", max, strings.Join(parts, ", "))
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/Anchor-Terminal/anchorlab/cell"
 	"github.com/Anchor-Terminal/anchorlab/gateway"
 	"github.com/Anchor-Terminal/anchorlab/journal"
+	"github.com/Anchor-Terminal/anchorlab/plain"
 	"github.com/Anchor-Terminal/anchorlab/targets"
 )
 
@@ -505,7 +506,7 @@ func (o Options) explore(ctx context.Context, run string, sess *gateway.Session,
 			obs.WriteString(gateway.CutNote(sess.Calls()[before:], sess.Limits.MaxText))
 		}
 		now, later, described := list.next(left)
-		fmt.Fprintf(&obs, "\nTools still without an answer that wasn't an error: %s. ", strings.Join(now, ", "))
+		fmt.Fprintf(&obs, "\nTools still without an answer that wasn't an error: %s. ", strings.Join(lines(now), ", "))
 		if later > 0 {
 			fmt.Fprintf(&obs, "%d more are described in later messages. ", later)
 		}
@@ -633,7 +634,7 @@ func block(t gateway.Tool) string {
 	case gateway.DryRun(t):
 		mark = "callable, in a dry run: it changes something, so the lab always sends dryRun: true and it only says what it would do"
 	}
-	b := fmt.Sprintf("\n## %s [%s]\n%s\n", clip(t.Name, 96), mark, clip(strings.TrimSpace(t.Description), 500))
+	b := fmt.Sprintf("\n## %s [%s]\n%s\n", named(t.Name), mark, clip(strings.TrimSpace(t.Description), 500))
 	if ok && len(t.InputSchema) > 0 {
 		b += fmt.Sprintf("input schema: %s\n", clip(string(t.InputSchema), gateway.SchemaShown))
 	}
@@ -654,9 +655,9 @@ func (l *listing) intro() string {
 	for _, t := range l.tools {
 		switch {
 		case l.later[t.Name]:
-			wait = append(wait, clip(t.Name, 96))
+			wait = append(wait, named(t.Name))
 		case !l.first[t.Name]:
-			never = append(never, clip(t.Name, 96))
+			never = append(never, named(t.Name))
 		}
 	}
 	fmt.Fprintf(&b, "The server lists %d tools: %d the lab will call, and %d it won't, which are only named.", len(l.tools), len(l.first)+len(l.later), len(never))
@@ -676,6 +677,15 @@ func (l *listing) intro() string {
 		fmt.Fprintf(&b, "\nDo not call these. They change something, or may, and the lab sends nothing that could: %s.\n", names(never))
 	}
 	return b.String()
+}
+
+// lines is each name as named writes it.
+func lines(names []string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = named(n)
+	}
+	return out
 }
 
 // names is a list of tool names for a sentence, the first 400 of them.
@@ -749,6 +759,10 @@ func extract(text string) (code string, done bool) {
 	}
 	return "", strings.Trim(rest, " .*`\"'") == "DONE"
 }
+
+// named is a tool's name as the harness writes it among its own words: on one line, so a name
+// can't add lines that read as the harness's.
+func named(name string) string { return clip(plain.Line(name), 96) }
 
 // clip is s cut to n characters, saying how many more there were.
 func clip(s string, n int) string { return gateway.Short(s, n) }

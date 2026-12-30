@@ -15,6 +15,7 @@ import (
 	"github.com/Anchor-Terminal/anchorlab/agent"
 	"github.com/Anchor-Terminal/anchorlab/gateway"
 	"github.com/Anchor-Terminal/anchorlab/journal"
+	"github.com/Anchor-Terminal/anchorlab/plain"
 	"github.com/Anchor-Terminal/anchorlab/targets"
 )
 
@@ -56,14 +57,14 @@ func apiCmd(args []string, out io.Writer) error {
 		}
 		all, reads, offered := sess.Operations()
 		fmt.Fprintf(out, "%s (%s) at %s\n%d operations, %d of them GET, %d offered to a model (GET only, %d at most, none that's deprecated)\n\n",
-			sess.Server, sess.Protocol, sess.URL, all, reads, offered, gateway.MaxOperations)
+			plain.Line(sess.Server), sess.Protocol, plain.Line(sess.URL), all, reads, offered, gateway.MaxOperations)
 		tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 		for _, tool := range tools {
 			mark := "call"
 			if ok, _ := gateway.Callable(tool); !ok {
 				mark = "never sent"
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%.90s\n", mark, tool.Name, tool.Description)
+			fmt.Fprintf(tw, "%s\t%s\t%.90s\n", mark, plain.Line(tool.Name), plain.Line(tool.Description))
 		}
 		return tw.Flush()
 	}

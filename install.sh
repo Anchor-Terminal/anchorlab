@@ -3,9 +3,10 @@
 # this script, the anchor-lab binary and the systemd folder (README.md says how they get there).
 # Safe to run again: it replaces the binary and the units and leaves the state alone.
 #
-# It makes two users that can't do anything else:
+# It makes a user that can't do anything else:
 #   anchorlab   runs the harness; owns /var/lib/anchor-lab; no shell, no home, no sudo
-#   labsync     what the site's server logs in as, by key only, tied to `anchor-lab sync`
+# and with -labsync a second, for a server that collects results over SSH and not over HTTP:
+#   labsync     what that server logs in as, by key only, tied to `anchor-lab sync`
 # It removes agent-run, the wrapper the cells replace, when it's on PATH. It changes nothing about
 # the firewall or sshd: what to add to those is printed at the end.
 set -euo pipefail
@@ -15,8 +16,18 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 command -v go >/dev/null || { echo "no go on PATH: the cells compile the programs with it"; exit 1; }
 
 id anchorlab >/dev/null 2>&1 || useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin anchorlab
-id labsync >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/labsync --shell /bin/sh --groups anchorlab labsync
-usermod -a -G anchorlab labsync
+# labsync was made on every box until 30 December 2026, a login nobody used where results go over
+# HTTP. One that has a key is in use and stays. One with none is taken away again
+keys=/var/lib/labsync/.ssh/authorized_keys
+unused=""
+if [ "${1:-}" = -labsync ] || [ -s "$keys" ]; then
+    id labsync >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/labsync --shell /bin/sh --groups anchorlab labsync
+    usermod -a -G anchorlab labsync
+    install -d -o labsync -g labsync -m 0700 /var/lib/labsync/.ssh
+    [ -f "$keys" ] || install -o labsync -g labsync -m 0600 /dev/null "$keys"
+elif id labsync >/dev/null 2>&1; then
+    userdel labsync && unused=1
+fi
 # whoever ran this with sudo runs the lab from now on without it: reading the state, switching the
 # model and asking for a bench all go through what the anchorlab group may read and write
 # and reading the logs (journalctl -u anchor-lab, the cells', llama-server's) goes through Debian's
@@ -79,8 +90,6 @@ grep -q '^ANCHOR_LAB_STATS_LISTEN=' /etc/anchor-lab/env || cat >>/etc/anchor-lab
 ANCHOR_LAB_STATS_LISTEN=
 ANCHOR_LAB_STATS_ALLOW=
 ENV
-install -d -o labsync -g labsync -m 0700 /var/lib/labsync/.ssh
-[ -f /var/lib/labsync/.ssh/authorized_keys ] || install -o labsync -g labsync -m 0600 /dev/null /var/lib/labsync/.ssh/authorized_keys
 
 for u in anchor-lab-cell.socket anchor-lab-cell@.service anchor-lab.service anchor-lab-stats.service; do
     install -o root -g root -m 0644 "$here/systemd/$u" "/etc/systemd/system/$u"
@@ -112,6 +121,7 @@ rules="$(grep -ls 'agent-run' /etc/sudoers.d/* 2>/dev/null || true)"
 echo
 echo "installed $(/usr/local/bin/anchor-lab version)"
 [ -z "$retired" ] || echo "  removed agent-run ($(echo $retired)): the cells do its job. /var/lib/agents is left as it was"
+[ -z "$unused" ] || echo "  removed the labsync login: it had no key, so nothing used it (install.sh -labsync makes it again)"
 [ -z "$rules" ] || echo "  a sudo rule still names agent-run, for you to take out: $(echo $rules)"
 echo "  follow it:   tail -f /var/lib/anchor-lab/events/\$(date -u +%F).ndjson    (or journalctl -u anchor-lab -f)"
 echo "  how it goes: anchor-lab status   (no sudo once you're in the anchorlab group)"

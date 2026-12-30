@@ -20,6 +20,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Anchor-Terminal/anchorlab/plain"
 )
 
 const (
@@ -275,7 +277,7 @@ func (e serverErr) Unwrap() []error { return []error{ErrServer, e.error} }
 
 // Ask is an Asker.
 func (sv Server) Ask(ctx context.Context, state string, questions json.RawMessage) (map[string]Weights, error) {
-	ask := map[string]any{"state": state, "questions": questions}
+	ask := map[string]any{"state": plain.Text(state), "questions": questions} // as the site's questions are sent (package ask)
 	if sv.Model != "" {
 		ask["model"] = sv.Model
 	}

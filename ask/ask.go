@@ -27,6 +27,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Anchor-Terminal/anchorlab/judge"
+	"github.com/Anchor-Terminal/anchorlab/plain"
 )
 
 // RequestVersion and AnswerVersion name the two formats, and the first is the first thing signed
@@ -199,7 +200,7 @@ func (s Server) Ask(ctx context.Context, text string, questions json.RawMessage)
 	body, err := json.Marshal(struct {
 		State     string          `json:"state"`
 		Questions json.RawMessage `json:"questions"`
-	}{text, questions})
+	}{plain.Text(text), questions}) // a person's text, or a stranger's: none of it a delimiter of the model's (package plain)
 	if err != nil {
 		return "", nil, ErrQuestions
 	}

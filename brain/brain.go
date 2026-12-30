@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/Anchor-Terminal/anchorlab/plain"
 )
 
 // Message is one turn of the conversation.
@@ -286,6 +288,7 @@ func (c *Client) send(ctx context.Context, msgs []Message, tools []Tool) (Messag
 	if err := Local(c.URL); err != nil {
 		return Message{}, Usage{}, 0, &Down{Err: fmt.Errorf("the model's address: %w", err)}
 	}
+	msgs, tools = words(msgs, tools)
 	ask := map[string]any{"model": c.Model, "messages": msgs, "max_tokens": c.MaxTokens, "stream": false}
 	if len(tools) > 0 {
 		ask["tools"] = tools
@@ -346,6 +349,31 @@ func (c *Client) send(ctx context.Context, msgs []Message, tools []Tool) (Messag
 	}
 	out.Usage.Cut = out.Choices[0].FinishReason == "length"
 	return m, out.Usage, resp.StatusCode, nil
+}
+
+// words is a conversation and its tools as they're sent: every string in them as plain text
+// (package plain), whoever wrote it. It's done here, on the way out, so there's no message in any
+// part of the lab it can be forgotten for. What the caller holds isn't changed.
+func words(msgs []Message, tools []Tool) ([]Message, []Tool) {
+	msgs, tools = append([]Message(nil), msgs...), append([]Tool(nil), tools...)
+	for i := range msgs {
+		m := &msgs[i]
+		if m.Role == "assistant" {
+			m.Content = plain.Reply(m.Content)
+		} else {
+			m.Content = plain.Text(m.Content)
+		}
+		m.ToolCalls = append([]ToolCall(nil), m.ToolCalls...)
+		for k := range m.ToolCalls {
+			f := &m.ToolCalls[k].Function
+			f.Name, f.Arguments = plain.Line(f.Name), string(plain.JSON([]byte(f.Arguments)))
+		}
+	}
+	for i := range tools {
+		f := &tools[i].Function
+		f.Description, f.Parameters = plain.Text(f.Description), plain.JSON(f.Parameters)
+	}
+	return msgs, tools
 }
 
 // charsPerToken is the most characters the lab counts to a token. Prose takes about four and JSON

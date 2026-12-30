@@ -42,6 +42,29 @@ const maxSpecHops = 3
 // document's paths sort. A run's calls can't cover more, and a big API has hundreds.
 const MaxOperations = 60
 
+// maxParams is the parameters of one operation that are read, and maxParam the size of one. A
+// description can point at the same parameter as often as it likes.
+const (
+	maxParams = 200
+	maxParam  = 64 << 10
+)
+
+// getChanges is a GET that changes something all the same, by the first word of its name or by a
+// whole part of its path: /account/delete, revokeToken. HTTP says there's no such thing, and there is.
+var getChanges = regexp.MustCompile(`(?i)^(delete|remove|destroy|revoke|logout|signout|unsubscribe|cancel|reset|purge|terminate|deactivate|disable|restart|reboot|shutdown)([_.\-/]|$)`)
+
+func changesByGet(id, path string) bool {
+	if getChanges.MatchString(wordStart.ReplaceAllString(id, "${1}_$2")) {
+		return true
+	}
+	for _, part := range strings.Split(path, "/") {
+		if m := getChanges.FindString(part); m != "" && m == part {
+			return true
+		}
+	}
+	return false
+}
+
 // apiSpec is what a session keeps of an API's description.
 type apiSpec struct {
 	base string // where requests go, with no slash at the end
@@ -273,7 +296,7 @@ func openAPI(ctx context.Context, specURL, base, userAgent string, lim Limits, c
 		Schema      json.RawMessage `json:"schema"`
 		Type        string          `json:"type"` // Swagger 2
 	}, ok bool) {
-		if !lenient(raw, &p) {
+		if len(raw) > maxParam || !lenient(raw, &p) {
 			return p, false
 		}
 		if p.Ref != "" {
@@ -282,7 +305,7 @@ func openAPI(ctx context.Context, specURL, base, userAgent string, lim Limits, c
 			if !found {
 				def, found = doc.Parameters[name]
 			}
-			if !found || !lenient(def, &p) {
+			if !found || len(def) > maxParam || !lenient(def, &p) {
 				return p, false
 			}
 		}
@@ -298,6 +321,7 @@ func openAPI(ctx context.Context, specURL, base, userAgent string, lim Limits, c
 	sort.Strings(paths)
 	var tools []Tool
 	yes, no := true, false
+	numbered := map[string]int{} // the last number given to a name more than one operation has
 	for _, path := range paths {
 		item := doc.Paths[path]
 		var shared []json.RawMessage
@@ -330,11 +354,12 @@ func openAPI(ctx context.Context, specURL, base, userAgent string, lim Limits, c
 			if !toolName.MatchString(name) {
 				name = clip(method+"_"+strings.Trim(notNameChar.ReplaceAllString(path, "_"), "_"), 90)
 			}
-			for n, try := 2, name; ; n++ {
+			for try := name; ; {
 				if _, taken := s.tools[name]; !taken {
 					break
 				}
-				name = fmt.Sprintf("%s_%d", try, n)
+				numbered[try] = max(numbered[try]+1, 2)
+				name = fmt.Sprintf("%s_%d", try, numbered[try])
 			}
 			what := strings.TrimSpace(op.Summary)
 			if what == "" {
@@ -345,13 +370,17 @@ func openAPI(ctx context.Context, specURL, base, userAgent string, lim Limits, c
 				ReadOnly    *bool `json:"readOnlyHint,omitempty"`
 				Destructive *bool `json:"destructiveHint,omitempty"`
 			}{ReadOnly: &no}
-			if read {
+			if read && !changesByGet(op.ID, path) {
 				t.Annotations.ReadOnly = &yes
 				props, required := map[string]any{}, []string{}
 				ao := apiOp{path: path}
 				seen := map[string]bool{}
 				// the operation's own parameters come before the path's, and win a name both have
-				for _, raw := range append(append([]json.RawMessage{}, op.Parameters...), shared...) {
+				given := append(append([]json.RawMessage{}, op.Parameters...), shared...)
+				if len(given) > maxParams {
+					given = given[:maxParams]
+				}
+				for _, raw := range given {
 					p, ok := param(raw)
 					if !ok || seen[p.In+" "+p.Name] || (cred != nil && p.In == "query" && p.Name == cred.Query) {
 						continue // the last is where the key goes, which the gateway fills in and no model is asked for
@@ -413,7 +442,12 @@ func (s *Session) callAPI(ctx context.Context, c Call, name string, args map[str
 			return fail("tool_error", fmt.Sprintf("the parameter %q has to be a string, a number, true or false, or a list of those", p.Name))
 		}
 		if p.In == "path" {
-			path = strings.ReplaceAll(path, "{"+p.Name+"}", url.PathEscape(strings.Join(vals, ",")))
+			v := strings.Join(vals, ",")
+			if v == "" || v == "." || v == ".." {
+				// the one value escaping leaves whole that an address reads as somewhere else
+				return fail("tool_error", fmt.Sprintf("the path parameter %q can't be empty, . or ..", p.Name))
+			}
+			path = strings.ReplaceAll(path, "{"+p.Name+"}", url.PathEscape(v))
 			continue
 		}
 		for _, v := range vals {
@@ -470,6 +504,9 @@ func (s *Session) callAPI(ctx context.Context, c Call, name string, args map[str
 		// stream ended in the middle). What came is kept out of the answer: half a document isn't
 		// the operation working, whatever its status said
 		return fail("incomplete", fmt.Sprintf("the answer broke off after %d bytes (HTTP %d)", len(body), resp.StatusCode))
+	}
+	if json.Valid(body) {
+		body = s.blank(body)
 	}
 	text := strings.TrimSpace(string(body))
 	if !isText(text) {

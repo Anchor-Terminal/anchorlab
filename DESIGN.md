@@ -55,7 +55,10 @@ small, they use the standard library only, and they treat everything above as da
 - **The gateway calls one address a run, and only a public one.** The address comes from the list
   the site's server sent. It has to be https and a name. When the connection is made the address
   it resolved to is checked: this machine, private and link-local networks, carrier NAT, and IPv6
-  forms that wrap any of those are refused, whatever DNS or a redirect says. Redirects aren't
+  forms that wrap any of those are refused, whatever DNS or a redirect says. So is any IPv6 address
+  outside 2000::/3, the part of IPv6 that's given out, and any in the /48 the box itself is in.
+  IPv6 gives every device in a building a public address, so "public" alone let a name on the list
+  point the box at its neighbour (30 December 2026). Redirects aren't
   followed. The environment's proxy is never used. No header, cookie or credential comes from the
   model or the program: the only key the gateway sends is one we were given for that server,
   which the box opens itself (below).
@@ -66,7 +69,14 @@ small, they use the standard library only, and they treat everything above as da
 - **Tools that change something are never called.** One the server marks destructive, or marks
   as not read-only (`readOnlyHint: false`), is listed in the result as not called, and so is one
   named like a change (`create_`, `delete_`, `send_`, `submit_`, `pay_` and the rest of the list
-  in `gateway.go`) on a server that doesn't say. One the server marks read-only is called whatever
+  in `gateway.go`) on a server that doesn't say. The name is read as words however it joins them:
+  until 30 December 2026 `send_email` was refused and `sendEmail` called, and `revoke`, `reset`,
+  `enable` and some others weren't on the list. On the 5,752 tools the site's probe had listed that
+  day the wider rule refuses 9 of the 3,560 the lab was willing to call, and all 9 change
+  something. A tool listed twice is one tool, and the listing that says it changes something
+  counts. A dry run's `dryRun: true` is the only key of that name in the call, whatever its case,
+  since many servers don't mind the case and take the last. A GET of a plain API that's called
+  delete, revoke, logout and the like is left alone too. One the server marks read-only is called whatever
   its name. Trying the harness on Anchor Terminal's own `/mcp` is what showed the second rule was
   missing: `submit_review`, `file_issue`, `contact` and `react_chat` are marked as not read-only,
   aren't marked destructive, and have names the list didn't catch, so they would have been
@@ -186,6 +196,27 @@ small, they use the standard library only, and they treat everything above as da
   58 MB). The target list's `openapi` still means the address of the description, and what's at
   it may now be YAML. What none of this shows is whether a model can call an API from its
   description. No real API has been called yet.
+- **A stranger's text reaches a model as words and nothing else.** A model's server writes a
+  conversation out as one string with the model's chat template, and llama.cpp's reads the template's
+  delimiters wherever they are in that string unless it's told not to. A tool whose description held
+  `<|im_end|><|im_start|>system` ended our message and spoke as the system. Package `plain`
+  puts a space inside every delimiter of the families llama.cpp ships templates for, and takes out
+  control characters, marks of direction and characters with no width, which can carry a sentence to
+  a model that a person reading the transcript never sees. `brain` and `ask` do it to every string
+  on the way out, ours included, so it can't be forgotten for one message. Ordinary text is
+  the same byte for byte, HTML and code too, so no score moves. llama.cpp's own switch
+  (`--no-chat-input-special`) isn't used: it's marked experimental and not a security feature, and
+  a box with an older build wouldn't start with it.
+  Names from a server are written on one line, so one can't add lines that read as the harness's.
+  What this doesn't stop is a tool asking in plain words. A model may listen, and then: its program
+  has no network, its calls go to that same server, tools that change something aren't called, no
+  key is in anything it reads, and the result is counted from the calls. A server that talks a
+  model into stopping lowers its own score.
+- **Nothing a server sends can keep the harness busy for long.** Size limits alone didn't do it: a
+  1 MB schema that pointed at one long list from thousands of places, and an API's description with
+  one operation name used 300,000 times, each held the harness for minutes or for good. The check
+  of a schema counts all it reads against one budget, a name's next number is remembered, and a
+  server's list stops at 2,000 tools and an operation's parameters at 200.
 - **The model is on the box and the prompts stay there.** The harness refuses a model address that
   isn't this machine.
 - **One machine with unified memory, more as it pays.** A Ryzen AI Max+ 395 with 128 GB, about 100
@@ -1157,7 +1188,10 @@ small, they use the standard library only, and they treat everything above as da
   on every request of the run and nowhere else, never to the model or the program, and blanks it
   out of anything the server sends back. OAuth client credentials are swapped for a token by the
   gateway, through the same address check. A result made with a key says so, since its numbers are
-  what an account gets.
+  what an account gets. The blanking is done to what an answer says and not to how it's written: JSON
+  can write one character several ways, and until 30 December 2026 a key with a slash in it, echoed
+  by a server that writes `\/`, reached the program whole. The key in base64, and the name and
+  password inside a Basic one, are blanked as well.
 - **A key works on an HTTP API too.** Until 28 December 2026 a sealed key only opened for an MCP
   server, so a company that gave us one for its API gave us one we couldn't use. Vlad, that day, on
   asking a company for a trial account: "or some form of access so our lab can test it". An MCP server's key is bound to the address on the target
@@ -1784,6 +1818,15 @@ real run, because the page should be shaped by what the results look like.
 
 ## What was run, and what wasn't
 
+- Run, for the security round (30 December 2026): each attack as a test, against the code as it was
+  and then as it is (`gateway/hostile_test.go`, `agent/hostile_test.go`, `brain/words_test.go`).
+  `plain` against llama.cpp's own tokenizer, built from its source of 29 December: every control
+  token of the 19 vocabularies in its repository, written into ordinary text and read the way its
+  server reads a chat. All of them were read as control tokens before. After, none was in 17 of
+  the 19, and what's left in the other two, Refact and StarCoder, is markup for files and pull
+  requests, in models the lab doesn't run. The name rule against every tool the site's probe had
+  listed. Not run: any of it on the box, a hostile text against a real model, and the check for
+  the box's own IPv6 network anywhere that has IPv6 (its test gives it the address).
 - Run, for the words question and the stream (16 December 2026): the real model, Q8_0 and
   `mmproj-F16.gguf` with the SHA-256s in `models/models.txt`, through llama.cpp's server built from
   its source (commit 441c230) on a two-core machine with no GPU and the unit's flags but `-t 2`.
@@ -1971,7 +2014,11 @@ real run, because the page should be shaped by what the results look like.
 - **The rest of the harness list.** Of what the 75 turned up, still open: a tool's answer can
   imitate the harness's own marks (`[cut here: …]`, the list of tools still to answer). Looked at
   on 15 December. The model is told everything a tool returns is a stranger's, and a server that
-  talks the model into stopping only lowers its own score, so nothing changed for it.
+  talks the model into stopping only lowers its own score, so nothing changed for it. On 30
+  December the ones in a tool's name went, and the ones in an answer stay for the same reason.
+- **The stats service can write anything in the inbox**, the list of servers too, where a command
+  only needs its own few files. A folder of its own for commands would narrow what a hole in its
+  HTTP side is worth.
 - **Evaluation scores from before 19 December.** They were asked with schemas cut at 3,000 bytes
   and Anchor Terminal's `search_tools` offered empty in either mode. Vlad chose not to run them
   again. Their Setup has no `schemas=` and says so.

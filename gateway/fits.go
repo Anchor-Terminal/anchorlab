@@ -86,6 +86,13 @@ func (c *fitter) fits(schema, v any, path string, depth int) (bool, string) {
 	return false, sub.out[0]
 }
 
+// spend counts work against what one check may take, n things read at a time: a schema is the
+// server's to write, and one can be made that points at a long list from a million places.
+func (c *fitter) spend(n int) bool {
+	c.steps -= n
+	return c.steps > 0
+}
+
 func (c *fitter) check(schema, v any, path string, depth int) {
 	c.steps--
 	s, ok := schema.(map[string]any)
@@ -93,6 +100,9 @@ func (c *fitter) check(schema, v any, path string, depth int) {
 		return // true, false and anything that isn't a schema: not the lab's to judge
 	}
 	if ref, ok := s["$ref"].(string); ok {
+		if !c.spend(len(ref) / 16) {
+			return
+		}
 		// the schema it points at stands in for this one. One the lab can't find says nothing
 		if target, found := c.resolve(ref); found {
 			c.check(target, v, path, depth+1)
@@ -114,6 +124,9 @@ func (c *fitter) check(schema, v any, path string, depth int) {
 		return // the wrong kind of thing: its other rules are about the right kind
 	}
 	if list, ok := s["enum"].([]any); ok && len(list) > 0 {
+		if !c.spend(len(list) / 16) {
+			return
+		}
 		found := false
 		for _, e := range list {
 			if same(e, v) {
@@ -159,6 +172,9 @@ func (c *fitter) check(schema, v any, path string, depth int) {
 			c.say("%s has to be less than %s, and it's %s", name, num(xhi), val)
 		}
 	case string:
+		if !c.spend(len(val) / 256) {
+			return
+		}
 		n := utf8.RuneCountInString(val)
 		if lo, ok := count(s["minLength"]); ok && n < lo {
 			c.say("%s has to be at least %d characters long, and it's %d", name, lo, n)
@@ -178,7 +194,13 @@ func (c *fitter) check(schema, v any, path string, depth int) {
 		}
 	case map[string]any:
 		props, _ := s["properties"].(map[string]any)
+		if !c.spend(len(val)) {
+			return
+		}
 		if req, ok := s["required"].([]any); ok {
+			if !c.spend(len(req) / 16) {
+				return
+			}
 			for _, r := range req {
 				if key, ok := r.(string); ok {
 					if _, given := val[key]; !given {

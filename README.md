@@ -60,7 +60,7 @@ go test ./...          # also compiles and runs real programs in the cell's code
    processes and time. The harness can't pass the cell an option, so a harness that's been talked
    into something can't weaken one.
 4. The harness's gateway makes each call the program asks for, to the server under test and
-   nowhere else (https, a public address checked at connect time, no redirects, no proxy, no
+   nowhere else (https, a public address off the box's own network checked at connect time, no redirects, no proxy, no
    credentials from the model), and counts and times it. A tool that changes something is called only when it declares a dry run
    (`"_meta": {"anchorterminal.com/dryRun": true}` and a boolean `dryRun` argument), and then always
    with `dryRun: true`, set by the gateway. A server that answers two calls with 401
@@ -79,13 +79,19 @@ Everything is written down as it happens. Only numbers and words from fixed list
 tool description, no error message and nothing a model wrote. The transcripts stay on the box for a
 person to read.
 
+What a server sends is a stranger's text all the way through. It reaches the model as plain words:
+the marks a model's chat template uses to tell one speaker from another are broken wherever they're
+found in it, and characters nobody can see are taken out (`plain/`). A tool can still ask the model
+for something in ordinary words, and what that can do is limited by the rest of this list. To
+report a hole in any of it, see [SECURITY.md](SECURITY.md).
+
 ## What runs where
 
 | Where | What | As |
 | --- | --- | --- |
 | The lab box | `anchor-lab run`, the harness (`anchor-lab.service`) | `anchorlab`, a user with no shell |
 | The lab box | `anchor-lab cell`, one for each program (`anchor-lab-cell@.service`, started by the socket) | a user made for that run, no network |
-| The lab box | `anchor-lab sync`, when the collecting server asks over SSH | `labsync`, by SSH key, this one command |
+| The lab box | `anchor-lab sync`, when the collecting server asks over SSH, on a box installed with `-labsync` | `labsync`, by SSH key, this one command |
 | The lab box | `anchor-lab stats`, numbers for an admin page (`anchor-lab-stats.service`) | a user made each start, read-only |
 | The lab box | `llama-server` with the judge's model (`llama-judge.service`), asked by the stats service about a picture | `llama`, this machine only, no GPU |
 | Anywhere | `build.sh`; `anchor-lab targets`, the list of servers to test, from Anchor Terminal's public API | anyone |
@@ -188,7 +194,7 @@ MCP server, which needs no key and has seven tools, all marked read-only.
 ## Putting it on the box
 
 `deploy.sh` runs this. By hand, from the clone, after `./build.sh`: `sudo bash install.sh`. It makes
-the `anchorlab` and `labsync` users, installs the binary and the units, and installs nothing else. It adds you, the user who ran
+the `anchorlab` user, installs the binary and the units, and installs nothing else. It adds you, the user who ran
 it, to the `anchorlab` group, and to `systemd-journal` so `journalctl` shows the lab's logs: log in
 again, and everything after this needs no sudo. It can be run
 again: it replaces the binary and the units and leaves the state alone. It prints what's left:
@@ -200,7 +206,7 @@ again: it replaces the binary and the units and leaves the state alone. It print
    context each model was loaded with and uses up to 131,072 tokens of it, unless
    `ANCHOR_LAB_CONTEXT` sets another ceiling, and cuts a long conversation to fit. With no model, only `connect` runs, which is a fine first day.
 2. The first list: `anchor-lab targets -inbox /var/lib/anchor-lab`.
-3. For a server to collect results: its public key in `/var/lib/labsync/.ssh/authorized_keys`, on
+3. For a server to collect results over SSH: `sudo bash install.sh -labsync` makes the `labsync` user, then its public key in `/var/lib/labsync/.ssh/authorized_keys`, on
    one line that starts `restrict,command="/usr/local/bin/anchor-lab sync" `, and `labsync` added
    to sshd's `AllowUsers`, key only.
 

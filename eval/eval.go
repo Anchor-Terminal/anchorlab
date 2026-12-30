@@ -35,6 +35,7 @@ import (
 	"github.com/Anchor-Terminal/anchorlab/cell"
 	"github.com/Anchor-Terminal/anchorlab/gateway"
 	"github.com/Anchor-Terminal/anchorlab/journal"
+	plaintext "github.com/Anchor-Terminal/anchorlab/plain"
 )
 
 // FetchTool is the lab's own tool, beside the MCP server's: one GET on the site.
@@ -673,7 +674,7 @@ func describe(tools []gateway.Tool) string {
 		if t.Annotations != nil && t.Annotations.ReadOnly != nil && *t.Annotations.ReadOnly {
 			mark += "; marked read-only"
 		}
-		fmt.Fprintf(&b, "\n## %s [%s]\n%s\n", clip(t.Name, 96), mark, clip(strings.TrimSpace(t.Description), 600))
+		fmt.Fprintf(&b, "\n## %s [%s]\n%s\n", clip(plaintext.Line(t.Name), 96), mark, clip(strings.TrimSpace(t.Description), 600))
 		if ok && len(t.InputSchema) > 0 {
 			fmt.Fprintf(&b, "input schema: %s\n", clip(string(t.InputSchema), gateway.SchemaShown))
 		}

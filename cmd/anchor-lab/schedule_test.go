@@ -76,8 +76,8 @@ func TestSchedule(t *testing.T) {
 	}
 }
 
-// A server whose last three tests found the same tools answering waits longer, as long as the daily
-// round has seen those calls work since.
+// A server whose last tests found the same tools answering waits longer, as long as the daily round has
+// seen those calls work since: three tests where some answered, two where all did.
 func TestScheduleSettled(t *testing.T) {
 	const week, days = 7 * 24 * time.Hour, 24 * time.Hour
 	t0 := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
@@ -105,12 +105,15 @@ func TestScheduleSettled(t *testing.T) {
 		index bool
 		want  time.Duration
 	}{
-		{"some answered, the same ones three times", tests(days, "ab", "ab", "ab"), worked, false, false, 3 * days},
+		{"some answered, the same ones three times", tests(days, "ab", "ab", "ab"), worked, false, false, week},
 		{"twice", tests(days, "ab", "ab"), worked, false, false, days},
 		{"as many, but not the same ones", tests(days, "ab", "ab", "bc"), worked, false, false, days},
 		{"three times in one day", tests(time.Hour, "ab", "ab", "ab"), worked, false, false, days},
-		{"all answered three times", tests(3*days, "abc", "abc", "abc"), worked, false, false, week},
-		{"all answered twice", tests(3*days, "abc", "abc"), worked, false, false, 3 * days},
+		{"all answered twice", tests(3*days, "abc", "abc"), worked, false, false, week + time.Hour}, // as long as its one check vouches
+		{"all answered once", tests(3*days, "abc"), worked, false, false, 3 * days},
+		{"all answered twice in one day", tests(time.Hour, "abc", "abc"), worked, false, false, 3 * days},
+		{"all answered twice, and a call errors now", tests(3*days, "abc", "abc"), journal.Check{Status: "ok", Tools: 3, Repeated: 3, Worked: 2, Changed: true}, false, false, time.Hour},
+		{"all of an index server's answered twice", tests(3*days, "abc", "abc"), worked, false, true, week + time.Hour},
 		{"one more tool than before", tests(days, "ab", "ab", "ab", "abc"), worked, false, false, 3 * days},
 		{"none answered", tests(days, "", "", ""), worked, false, false, week},
 		{"no check at all", tests(days, "ab", "ab", "ab"), journal.Check{}, true, false, days},
@@ -137,8 +140,39 @@ func TestScheduleSettled(t *testing.T) {
 		}
 		// with no daily round, as often as ever
 		s.check = nil
-		if got := s.dueAt(targets.Target{Slug: "s"}, "m").Sub(last); c.want == 3*days && strings.Contains(c.what, "same ones") && got != days {
+		if got := s.dueAt(targets.Target{Slug: "s"}, "m").Sub(last); c.want == week && strings.Contains(c.what, "same ones") && got != days {
 			t.Errorf("%s, with no daily round: due after %v, want a day", c.what, got)
 		}
+	}
+}
+
+// While the round goes on seeing every call work, the model is back after twice -retest, and a lab with
+// nothing due doesn't spend the time on a server the round vouches for.
+func TestScheduleLeavesItToTheRound(t *testing.T) {
+	const week, days = 7 * 24 * time.Hour, 24 * time.Hour
+	t0 := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	s := newSchedule(week)
+	for _, at := range []time.Time{t0.Add(-3 * days), t0} {
+		s.note(journal.Result{Slug: "s", Task: "explore", Model: "m", Status: "ok", Ended: at, Tools: 1, ToolsOK: 1, Calls: 5,
+			PerTool: []journal.ToolResult{{Name: "a", Calls: 5, OK: 5}}})
+	}
+	c := journal.Check{At: t0.Add(13 * days), Status: "ok", Tools: 1, Repeated: 1, Worked: 1}
+	s.check = func(string) journal.Check { return c }
+	one, now := targets.Target{Slug: "s"}, t0.Add(13*days+time.Hour)
+	if at := s.dueAt(one, "m"); !at.Equal(t0.Add(2 * week)) {
+		t.Errorf("due %v after its last test, want 14 days", at.Sub(t0))
+	}
+	if x, ok := s.early([]targets.Target{one}, "m", now); ok {
+		t.Errorf("%s was tested early, and the round vouches for it", x.Slug)
+	}
+	if at := s.dueAt(one, "another"); !at.IsZero() {
+		t.Error("another model's first test waited on this one's")
+	}
+	c.Changed, c.Worked = true, 0
+	if at := s.dueAt(one, "m"); at.After(c.At) {
+		t.Errorf("a call errors and the model is due %v, want at once", at)
+	}
+	if _, ok := s.early([]targets.Target{one}, "m", now); !ok {
+		t.Error("a server with a call that errors can't be tested early")
 	}
 }

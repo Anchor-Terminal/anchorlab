@@ -436,9 +436,10 @@ soon as a line is written.
 
 A server is tested again after a day when some of its tools didn't answer, after three when all of
 them did, and after 7 days when nothing answered on two days or it's from the index (DESIGN.md, "A
-server is tested again by what its last test found"). Once three tests in a row found the same tools
-answering, and the daily round has seen those calls work since, the first two become three days and
-seven ("A server whose tests agree waits longer"). Beside those tests, every
+server is tested again by what its last test found"). Once its tests agree and the daily
+round has seen the calls that worked work again since, the first becomes 7 days (three tests that
+agree) and the second 14 (two), and a call that errors brings the model back at once ("The model
+comes back when a call errors"). Beside those tests, every
 server on the list is opened and its working calls made again with no model, round after round, each
 server at most every six hours (`-daily`). `anchor-lab status` says how long a check and a round take. Changing the model tests them all again. To test some again sooner, with
 the lab's model or another:

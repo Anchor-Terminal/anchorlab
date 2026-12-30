@@ -10,13 +10,15 @@ import (
 )
 
 // When a server is tested again goes by what its last test found (DESIGN.md, "A server is tested
-// again by what its last test found"). -retest is the longest any test stands.
+// again by what its last test found"). -retest is the longest any test stands, and twice that once every
+// tool answers and the daily round sees them all still working.
 const (
 	againShort  = 24 * time.Hour     // something didn't answer: the site scores every try of the last 30 days, and a low score needs a second day
 	againFull   = 3 * 24 * time.Hour // every tool answered
 	againBroken = time.Hour          // the box failed under the test, so there's no result
 	againIdle   = 20 * time.Hour     // with nothing due, a server is tested early once its last test is this old
 	settledAt   = 3                  // tests in a row with the same tools answering, on two days or more, and the next says the same nine times in ten
+	settledAll  = 2                  // the same where every tool answered: there's no tool left for another test to find
 )
 
 // found is what a test says about a server.
@@ -69,7 +71,29 @@ type lastTest struct {
 
 // settled says the last few tests agree, so another one soon would only say it again.
 func (l lastTest) settled() bool {
-	return l.same >= settledAt && day(l.since) != day(l.ended)
+	enough := settledAt
+	if l.found == foundAll {
+		enough = settledAll
+	}
+	return l.same >= enough && day(l.since) != day(l.ended)
+}
+
+// vouched says the daily round does the model's work for it: its tests agree, and the calls that worked
+// in the last one have been made again since, with no model, and all still work.
+func (l lastTest) vouched(c journal.Check) bool {
+	return l.settled() && c.At.After(l.ended) && c.Status == "ok" && c.Repeated > 0 && !c.Changed
+}
+
+// last is a server's last test, with this model or before any model was asked, and its latest check.
+func (s *schedule) last(slug, model string) (l lastTest, c journal.Check) {
+	l = s.by[[2]string{slug, model}]
+	if a := s.any[slug]; a.ended.After(l.ended) {
+		l = a
+	}
+	if s.check != nil {
+		c = s.check(slug)
+	}
+	return l, c
 }
 
 // answeredBy is the names of the tools that answered, in order.
@@ -146,30 +170,29 @@ func day(t time.Time) string { return t.UTC().Format("2006-01-02") }
 
 // dueAt is when a server's next test with a model is due, the zero time for one never tested.
 func (s *schedule) dueAt(t targets.Target, model string) time.Time {
-	last := s.by[[2]string{t.Slug, model}]
-	if a := s.any[t.Slug]; a.ended.After(last.ended) {
-		last = a
-	}
+	last, c := s.last(t.Slug, model)
 	var at time.Time
 	if !last.ended.IsZero() {
-		var c journal.Check
-		if s.check != nil {
-			c = s.check(t.Slug)
-		}
-		// the daily round has made the calls that worked again since, and they all still do
-		same := last.settled() && c.At.After(last.ended) && c.Status == "ok" && c.Repeated > 0 && !c.Changed
+		same := last.vouched(c)
 		stands := s.most
 		switch {
+		case last.found == foundAll && same: // the model has nothing to add until a call errors
 		case t.Index: // not reviewed, so no score waits on it
 		case last.found == foundSome && same:
-			stands = againFull
-		case last.found == foundAll && same:
 		case last.found == foundSome, last.found == foundNone && !last.agreed:
 			stands = againShort
 		case last.found == foundAll:
 			stands = againFull
 		}
 		at = last.ended.Add(min(stands, s.most))
+		if last.found == foundAll && same {
+			// twice as long, so the 30 days the site scores always hold two tests, and only while the
+			// round keeps looking: one that stopped vouches for no longer than a test stands
+			at = last.ended.Add(2 * s.most)
+			if till := c.At.Add(s.most); till.Before(at) {
+				at = till
+			}
+		}
 		// the daily round found something the last test didn't see: it's back, or a call that
 		// worked doesn't any more, or its tools changed
 		if c.At.After(last.ended) && c.At.Before(at) && (c.Changed || (last.shut && c.Status == "ok")) {
@@ -218,17 +241,15 @@ func (s *schedule) due(list []targets.Target, model string, now time.Time) []tar
 
 // early is a server to test when none is due, so the lab doesn't sit idle: the one whose last test is
 // oldest, an MCP server before an API, and none tested in the last 20 hours. One that never answered
-// waits its week, since asking again changes nothing until the daily round finds it changed.
+// waits its week, since asking again changes nothing until the daily round finds it changed, and so
+// does one the round vouches for: the model would write the same programs over again.
 func (s *schedule) early(list []targets.Target, model string, now time.Time) (targets.Target, bool) {
 	var best targets.Target
 	var bestAt time.Time
 	have := false
 	for _, t := range list {
-		last := s.by[[2]string{t.Slug, model}]
-		if a := s.any[t.Slug]; a.ended.After(last.ended) {
-			last = a
-		}
-		if last.ended.IsZero() || last.found == foundNone || last.found == foundNothing || now.Sub(last.ended) < againIdle {
+		last, c := s.last(t.Slug, model)
+		if last.ended.IsZero() || last.found == foundNone || last.found == foundNothing || now.Sub(last.ended) < againIdle || last.vouched(c) {
 			continue
 		}
 		if b, ok := s.broken[t.Slug]; ok && now.Sub(b) < againBroken {

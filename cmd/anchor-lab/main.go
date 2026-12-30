@@ -131,7 +131,7 @@ func run(args []string) error {
 	modelWait := fs.Duration("model-timeout", 15*time.Minute, "how long one reply may take")
 	once := fs.Bool("once", false, "one pass over the list, then exit")
 	only := fs.String("only", "", "test this slug alone, whenever it was last tested")
-	retest := fs.Duration("retest", 7*24*time.Hour, "the longest a server's last test stands; one with tools that didn't answer is tested again after a day, one where all did after three, and longer once three tests agree (schedule.go)")
+	retest := fs.Duration("retest", 7*24*time.Hour, "the longest a server's last test stands; one with tools that didn't answer is tested again after a day, one where all did after three, longer once its tests agree, and up to twice this while the daily round sees every tool still working (schedule.go)")
 	pause := fs.Duration("pause", 2*time.Second, "between two servers")
 	evalsEvery := fs.Int("evals-every", 20, "servers tested between two evaluations: one evaluation, then this many servers, then the next; 0 runs every evaluation waiting before the next server")
 	every := fs.Duration("daily", dailyEvery, "the least between two checks of one server: every server on the list is opened and the calls that worked are made again, with no model, round after round, through a pause too (daily.go); 0 for never")

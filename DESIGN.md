@@ -988,7 +988,8 @@ small, they use the standard library only, and they treat everything above as da
     Most of these want a key we don't have, and asking every day won't change that.
   - *A server of the site's index:* seven days, since no score waits on it. The list says which
     they are (`index`), so a list made before this treats them all as reviewed until it's made again.
-  - `-retest` stays, as the longest any test stands.
+  - `-retest` stays, as the longest any test stands (twice that since 30 December, "The model comes back when a
+    call errors").
   - *The order* is chosen again before each test: the reviewed listings before the index, and the
     one that's waited longest first. It went through the list from the top, where a server that fell
     due behind it waited for the whole round.
@@ -999,6 +1000,26 @@ small, they use the standard library only, and they treat everything above as da
   - *Rejected:* every server every day. It's 1,000 tests, four times what the box can do, and most
     of the calls would go to servers that want a key or have full marks. (With the model, that is: the
     next entry does it without.)
+- **The model comes back when a call errors (30 December 2026).** Vlad: "can we save the programs? We'll
+  write the same one over and over again i assume", then "Maybe we just do them when we error". They were
+  saved, and so were the calls that worked, which the daily round makes again with no model. The model came
+  back anyway, on a timer. In the week to 30 December the site has 1,419 tests, 124 hours of them. 356 were of
+  a server whose tests already agreed (three where some tools answered, two where all did), and took 34 hours.
+  - *Every tool answered in two tests, on two days:* the model is back after 14 days (`settledAll`, twice
+    `-retest`), the index's servers too. 95 of the week's tests were of such a server, and one found a tool that
+    hadn't answered before.
+  - *Some tools answered, the same ones three times:* 7 days, where it was three. The round only makes the
+    calls that worked, so a tool that never did is only found mended by the model, and 7 of 261 tests found one.
+  - *An error brings it back at once,* as before: a call that worked and doesn't now, after a second try, or
+    a tool list that changed. So does the round not getting through to it, or no longer looking: a check vouches
+    for no longer than `-retest`.
+  - *Why it comes back at all.* The site scores the last 30 days, and a score under 70 counts only with tests
+    on two days inside them. At 14 days there are always two. At 28, a slow server's low score would come and go.
+  - *With nothing due,* the lab doesn't test such a server early either. It takes the oldest of the rest, or waits.
+  - *The calls are kept, not the programs run again.* A program is mostly finding out what to send, and the call is
+    what it found. Making it needs no compiler and no cell. The programs stay in their runs' folders (`code-*.go`).
+  - *Rejected:* writing the round's calls as a result, so that they score. Task success says what a model got the
+    tools to do, and no model did anything.
 - **Every server, every day, without the model (27 December 2026).** Vlad: "can we have it always
   doung things, it's got times when it's not doping anything now, i want it to daily run though all the
   mcp!". The list had 758 MCP servers that day. A test with the model took 5.8 minutes on average that
@@ -1051,7 +1072,7 @@ small, they use the standard library only, and they treat everything above as da
     nine times in ten. From a server's fourth test on, a tool answered for the first time in 15 of 367.
   - *So three that agree, on two days or more, make a server settled* (`settledAt`). One where some tools
     answered is then tested every three days and not every day, and one where all did every seven and not
-    every three.
+    every three. Since 30 December it's seven and fourteen ("The model comes back when a call errors").
   - *Only while the daily round vouches for it.* The round has to have opened the server since its last test,
     made calls that worked again, and seen them all work with the same list of tools. Otherwise the
     shorter wait stands, so a server tested before the harness kept its calls, or a box run with
@@ -1711,7 +1732,7 @@ real run, because the page should be shaped by what the results look like.
 | A program, and what's kept of its output | 256 KB, 64 KB | `maxSource`, `maxOutput` in `cell.go` |
 | A cell's memory, processes, life | 6 GB, 512, 7 min | `anchor-lab-cell@.service` |
 | A server's test stands for: some tools answered, all did, neither or the index's | 1 day, 3 days, 7 days | `againShort`, `againFull`, `-retest` |
-| The first two once the tests agree, and how many have to | 3 days, 7 days; 3 in a row, on two days or more | `settledAt`, `lastTest.settled` |
+| The first two once the tests agree and the daily round vouches for them, and how many have to | 7 days, 14 days; 3 in a row and 2, on two days or more | `settledAt`, `settledAll`, `lastTest.vouched` |
 | Between two servers | 2 s | `-pause` |
 | The daily round: the least between two checks of a server, between two checks, one check at most | 6 h, 2 s, 3 min | `-daily`, `dailyLeast`, `checkLimit` |
 | Rounds kept, and in the stats; the slowest checks named there | 120, 8; 10 | `keepRounds`, `roundsShown`, `slowestChecks` |

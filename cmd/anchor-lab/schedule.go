@@ -3,6 +3,7 @@ package main
 import (
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Anchor-Terminal/anchorlab/agent"
@@ -119,6 +120,7 @@ func answeredBy(r journal.Result) string {
 // schedule is when each server was last tested with each model, and what that found. Switching the
 // model tests every server again, filed under the new one.
 type schedule struct {
+	mu     sync.Mutex    // for everything under it: several tests go on at once
 	most   time.Duration // the longest a test stands
 	by     map[[2]string]lastTest
 	any    map[string]lastTest             // tests that ended before a model was asked, which stand for every model
@@ -160,6 +162,8 @@ func (s *schedule) remember(r journal.Result) {
 
 // past is what's known of a server's tools for a test with this model, called with a key or without.
 func (s *schedule) past(slug, model string, keyed bool) map[string]agent.Past {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	p := s.tools[[2]string{slug, model}]
 	if p.keyed != keyed {
 		return nil
@@ -170,6 +174,8 @@ func (s *schedule) past(slug, model string, keyed bool) map[string]agent.Past {
 // note takes a result as it was written. A connection that went on to be explored says nothing: the
 // explore after it does.
 func (s *schedule) note(r journal.Result) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	t := lastTest{ended: r.Ended, found: whatFound(r), shut: r.Task == "connect" && r.Status != "ok",
 		answered: answeredBy(r), same: 1, since: r.Ended}
 	if r.Task == "explore" {
@@ -224,6 +230,13 @@ func (s *schedule) note(r journal.Result) {
 
 func day(t time.Time) string { return t.UTC().Format("2006-01-02") }
 
+// broke notes that the box failed under a server's test.
+func (s *schedule) broke(slug string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.broken[slug] = at
+}
+
 // dueAt is when a server's next test with a model is due, the zero time for one never tested.
 func (s *schedule) dueAt(t targets.Target, model string) time.Time {
 	last, c := s.last(t.Slug, model)
@@ -265,6 +278,8 @@ func (s *schedule) dueAt(t targets.Target, model string) time.Time {
 // call of its last test, no tool of it has ever answered, and the model has looked at it lately, which is
 // a week until it has on two days and four weeks after that.
 func (s *schedule) locked(slug, model string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	l := s.by[[2]string{slug, model}]
 	look := lockedSoon
 	if l.eyed >= 2 {
@@ -276,6 +291,8 @@ func (s *schedule) locked(slug, model string, now time.Time) bool {
 // due is the servers to test now, in order: the reviewed listings before the index, and in each the
 // one that has waited longest first, a server never tested before any other.
 func (s *schedule) due(list []targets.Target, model string, now time.Time) []targets.Target {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	type one struct {
 		t  targets.Target
 		at time.Time
@@ -305,6 +322,8 @@ func (s *schedule) due(list []targets.Target, model string, now time.Time) []tar
 // does one the round vouches for, or whose last test left the model nothing to do: it would only be the
 // round's calls once more.
 func (s *schedule) early(list []targets.Target, model string, now time.Time) (targets.Target, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var best targets.Target
 	var bestAt time.Time
 	have := false

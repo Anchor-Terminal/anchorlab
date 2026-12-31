@@ -49,18 +49,23 @@ const stale = 60 * time.Minute
 
 // Stats is the whole answer.
 type Stats struct {
-	V          string    `json:"v"`
-	At         time.Time `json:"at"`
-	Harness    string    `json:"harness"`
-	Model      string    `json:"model"`             // ANCHOR_LAB_MODEL, "" when only connect runs
-	ModelUp    *bool     `json:"modelUp,omitempty"` // the model's server answered /health; nil when there's no model
-	LastEvent  time.Time `json:"lastEvent,omitempty"`
-	Started    time.Time `json:"harnessStarted,omitempty"` // the harness's last start today
-	Targets    int       `json:"targets"`
-	Current    *Current  `json:"current,omitempty"`
-	Benching   string    `json:"benching,omitempty"`   // the model the harness is benching now, asked for through the inbox
-	Evaluating string    `json:"evaluating,omitempty"` // the model the harness is evaluating now (package eval)
-	Deciding   string    `json:"deciding,omitempty"`   // the decision model going through the ask set now
+	V         string    `json:"v"`
+	At        time.Time `json:"at"`
+	Harness   string    `json:"harness"`
+	Model     string    `json:"model"`             // ANCHOR_LAB_MODEL, "" when only connect runs
+	ModelUp   *bool     `json:"modelUp,omitempty"` // the model's server answered /health; nil when there's no model
+	LastEvent time.Time `json:"lastEvent,omitempty"`
+	Started   time.Time `json:"harnessStarted,omitempty"` // the harness's last start today
+	Targets   int       `json:"targets"`
+	Current   *Current  `json:"current,omitempty"`
+	// Beside are the other tests going on at once with Current, the newest first, on a box that runs several
+	Beside []Current `json:"beside,omitempty"`
+	// Pace is how many tests go on at once with a model and what was measured to say so, nil on a box
+	// that hasn't measured
+	Pace       *Pace  `json:"pace,omitempty"`
+	Benching   string `json:"benching,omitempty"`   // the model the harness is benching now, asked for through the inbox
+	Evaluating string `json:"evaluating,omitempty"` // the model the harness is evaluating now (package eval)
+	Deciding   string `json:"deciding,omitempty"`   // the decision model going through the ask set now
 	// PausedUntil is when a pause asked for in the inbox ends (journal.Pause), zero when there's none
 	PausedUntil time.Time `json:"pausedUntil,omitempty"`
 	// Progress is how far the evaluation in progress has got, nil when there's none
@@ -106,7 +111,31 @@ type Stats struct {
 	Decide []decide.Card `json:"decide,omitempty"`
 }
 
-// Current is the run in progress.
+// Pace is the box's measurement of its model with several conversations at once.
+type Pace struct {
+	Model string    `json:"model,omitempty"`
+	Lanes int       `json:"lanes"`
+	At    time.Time `json:"at"`
+	// Rates are the tokens a second all of them write together: with one, with two, and so on
+	Rates []float64 `json:"rates"`
+}
+
+func paceNow(state string) *Pace {
+	p, ok := journal.LoadPace(state)
+	if !ok {
+		return nil
+	}
+	out := &Pace{Lanes: max(0, min(p.Lanes, 64)), At: p.At.UTC()}
+	if modelOK.MatchString(p.Model) {
+		out.Model = p.Model
+	}
+	for n := 1; n <= 64 && p.Rates[n] > 0; n++ {
+		out.Rates = append(out.Rates, p.Rates[n])
+	}
+	return out
+}
+
+// Current is a run in progress.
 type Current struct {
 	Run       string    `json:"run"`
 	Slug      string    `json:"slug"`
@@ -386,9 +415,21 @@ func Collect(c Config) Stats {
 			finished.done[run] = true
 		}
 	}
-	if s.Current != nil && (finished.done[s.Current.Run] || t.Sub(s.Current.LastEvent) > stale) {
-		s.Current = nil
+	on := s.Beside
+	if s.Current != nil {
+		on = append([]Current{*s.Current}, on...)
 	}
+	s.Current, s.Beside = nil, nil
+	for _, c := range on {
+		switch {
+		case finished.done[c.Run] || t.Sub(c.LastEvent) > stale:
+		case s.Current == nil:
+			s.Current = &c
+		default:
+			s.Beside = append(s.Beside, c)
+		}
+	}
+	s.Pace = paceNow(c.State)
 	s.System = system(c)
 	if s.Model != "" {
 		up := modelUp(c.ModelURL)
@@ -531,9 +572,10 @@ type event struct {
 	Skipped     int       `json:"skipped"`
 	Unreachable int       `json:"unreachable"`
 	Why         string    `json:"why"` // decide.failed
+	Callable    *int      `json:"callable"`
 }
 
-// events reads today's events file: the counts, the harness's start and the run in progress.
+// events reads today's events file: the counts, the harness's start and the runs in progress.
 func events(state string, t time.Time, s *Stats, finished finishedRuns) {
 	f, err := os.Open(filepath.Join(state, "events", t.Format("2006-01-02")+".ndjson"))
 	if err != nil {
@@ -542,7 +584,7 @@ func events(state string, t time.Time, s *Stats, finished finishedRuns) {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
-	var cur *Current
+	on := map[string]*Current{} // the tests going on, by run
 	for sc.Scan() {
 		var e event
 		if json.Unmarshal(sc.Bytes(), &e) != nil || e.T.IsZero() {
@@ -552,24 +594,32 @@ func events(state string, t time.Time, s *Stats, finished finishedRuns) {
 			continue // the daily round goes on beside the work, and Daily says how it stands
 		}
 		s.LastEvent = e.T.UTC()
+		cur := on[e.Run]
 		switch e.Ev {
+		case "harness.paused": // what was going on stopped, and starts again after it
+			clear(on)
+		case "run.end", "explore.withheld":
+			delete(on, e.Run)
 		case "harness.start":
 			s.Started = e.T.UTC()
-			cur = nil
+			clear(on)
 			s.track(e)
 		case "eval.start", "eval.end", "eval.failed", "eval.stopped", "eval.paused", "eval.skipped", "eval.slow", "bench.start", "bench.end", "bench.failed", "bench.stopped", "bench.paused", "bench.skipped",
 			"decide.start", "decide.case", "decide.end", "decide.failed", "decide.stopped", "decide.paused", "decide.skipped":
 			s.track(e)
 		case "run.start":
 			s.Today.Runs++
-			cur = nil
 			if runOK.MatchString(e.Run) && slugOK.MatchString(e.Slug) {
 				cur = &Current{Run: e.Run, Slug: e.Slug, Started: e.T.UTC(), Stage: "connecting"}
+				on[e.Run] = cur
 			}
 		case "connect.ok":
 			s.Today.Connected++
-			if cur != nil && cur.Run == e.Run {
+			if cur != nil {
 				cur.Stage = "exploring"
+			}
+			if e.Callable != nil && *e.Callable == 0 {
+				delete(on, e.Run) // nothing to call, so that was the test
 			}
 		case "connect.failed":
 			s.Today.ConnectFails++
@@ -578,7 +628,7 @@ func events(state string, t time.Time, s *Stats, finished finishedRuns) {
 			if e.Status != "ok" {
 				s.Today.CallErrors++
 			}
-			if cur != nil && cur.Run == e.Run {
+			if cur != nil {
 				cur.Calls++
 				if e.Status != "ok" {
 					cur.Errors++
@@ -589,7 +639,7 @@ func events(state string, t time.Time, s *Stats, finished finishedRuns) {
 			s.Today.ModelMs += max(e.Ms, 0)
 			s.Today.PromptTokens += max(e.PromptTokens, 0)
 			s.Today.OutputTokens += max(e.OutputTokens, 0)
-			if cur != nil && cur.Run == e.Run {
+			if cur != nil {
 				cur.Turn = e.Turn
 			}
 		case "model.failed":
@@ -602,11 +652,14 @@ func events(state string, t time.Time, s *Stats, finished finishedRuns) {
 		case "cell.failed":
 			s.Today.CellFails++
 		}
-		if cur != nil && cur.Run == e.Run {
+		if cur != nil {
 			cur.LastEvent = e.T.UTC()
 		}
 	}
-	s.Current = cur
+	for _, c := range on {
+		s.Beside = append(s.Beside, *c)
+	}
+	slices.SortFunc(s.Beside, func(a, b Current) int { return cmp.Or(b.Started.Compare(a.Started), strings.Compare(a.Run, b.Run)) })
 }
 
 // system reads the machine from /proc and /sys. A file that isn't there leaves its field empty.

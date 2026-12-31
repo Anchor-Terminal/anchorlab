@@ -195,6 +195,29 @@ small, they use the standard library only, and they treat everything above as da
   - *With nothing due,* a server whose last test left the model nothing isn't tested early.
   - *Rejected:* leaving out the tests with nothing for the model. A score under 70 counts only with tests on two days,
     and Performance is the newest test's.
+- **Several tests at once, as many as the box says (31 December 2026).** Vlad: "we use 80% of the gpu but the 32
+  cpu cores are at 1%", and "the lab feels slow". The processor is idle because the lab's work isn't
+  the processor's: 93% of a test is waiting for the model, and most of the rest for other people's servers. So what
+  helps is more of both going on at once.
+  - *The checks with no model go twelve at a time* (`dailyAtOnce`), each of another host. They only wait. Opening 640
+    servers of the list took 11 and a half minutes one after another and 63 seconds twelve at a time, on
+    31 December. A server is still never checked twice in six hours, so nobody is asked more often. Our own line is
+    taken to be down after 20 in a row that can't be reached, where it was 8, and then all twelve wait.
+  - *Tests with the model go side by side too* (`cmd/anchor-lab/lanes.go`), each with its own conversation, session
+    and cell, and never two on one host. One conversation leaves the GPU waiting on memory between tokens, and
+    several share each pass over the model. How much that gives depends on the model, the build and the
+    machine, so it isn't guessed: the harness measures the tokens a second of one, two, three and four together, uses the
+    fewest within 5% of the best, and stays with one when the best isn't 15% more than that.
+  - *A bench, an evaluation, a decision run and a retest have the model to themselves,* as before: their numbers are
+    compared with ones made alone. The lanes finish their tests and stop for them.
+  - *A test takes longer by the clock* when others share the model, and the time it reports (`wallMs`, `modelMs`) says
+    so. No score uses either. What's scored, how long a server took to answer, is timed by the gateway around each
+    call and has no model in it.
+  - *Not run on the box yet.* Tried against a stand-in for llama.cpp's server, with the way it shares a context
+    and keeps each conversation's prompt read in its source. The first thing to look at after a deploy is `pace`
+    in `anchor-lab status`.
+  - *Rejected:* a second model on the processor's cores. They share their memory with the GPU, and reading
+    memory is what limits it, so a model there would take from the one that does the work.
 - **The program sees what the server said.** A tool's error text and the body of an HTTP error
   come back in the reply's `Error`, which the SDK documents as why the call failed. Before, `Error`
   held a fixed phrase and the text sat in `Text`, so a model printing `Error` never saw "missing
@@ -1200,8 +1223,8 @@ small, they use the standard library only, and they treat everything above as da
     wait spared nobody, and it came to over an hour a day.
   - *The pause command stays.* `deploy.sh` uses it to stop the work at a point it can go on from, and it's
     the way to stop the box by hand. The site's button is gone.
-  - *Rejected:* a second test at the same time as the first. The model's server has one slot, with all of the
-    GPU's memory for one context, and what two would do to a test's times has to be measured on the box.
+  - *Rejected then,* and since done ("Several tests at once, as many as the box says"): a second test at the same
+    time as the first.
 - **Round after round, and timed (29 December 2026).** Vlad: "i want some timings how long each too takes to
   check as long as the lab is busy i'm ok for the checks to restart once they end the full list and to
   just document how long it took us to test". The daily round waited between servers so that one round
@@ -1853,7 +1876,8 @@ real run, because the page should be shaped by what the results look like.
 | A server's test stands for: some tools answered, all did, neither or the index's | 1 day, 3 days, 7 days | `againShort`, `againFull`, `-retest` |
 | The first two once the tests agree and the daily round vouches for them, and how many have to | 7 days, 14 days; 3 in a row and 2, on two days or more | `settledAt`, `settledAll`, `lastTest.vouched` |
 | Between two servers | 2 s | `-pause` |
-| The daily round: the least between two checks of a server, between two checks, one check at most | 6 h, 2 s, 3 min | `-daily`, `dailyLeast`, `checkLimit` |
+| The daily round: the least between two checks of a server, checks at once, one check at most | 6 h, 12, 3 min | `-daily`, `dailyAtOnce`, `checkLimit` |
+| Tests at once: the most, what several have to gain, how long a measurement stands, the least context for one | 8, 15%, 7 days, 49,152 tokens | `paceMost`, `paceGain`, `paceAgain`, `laneLeast` |
 | Rounds kept, and in the stats; the slowest checks named there | 120, 8; 10 | `keepRounds`, `roundsShown`, `slowestChecks` |
 | Calls a check makes again, and the arguments kept for one | 40, 8 KB | `checkTools`, `checkArgs` in `agent/check.go` |
 | How old the list of servers gets before the round makes a new one | 20 h | `dailyList` |

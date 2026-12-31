@@ -157,11 +157,16 @@ func printStatus(w io.Writer, s stats.Stats, n int, now time.Time) {
 		fmt.Fprintf(w, "paused   until %s, then it goes on where it stopped (anchor-lab pause -off to go on now)\n", s.PausedUntil.Local().Format("Mon 15:04"))
 	}
 	if c := s.Current; c != nil {
-		stage := "connecting"
-		if c.Stage == "exploring" {
-			stage = fmt.Sprintf("exploring, turn %d", c.Turn)
+		for i, c := range append([]stats.Current{*c}, s.Beside...) {
+			stage, word := "connecting", "now  "
+			if c.Stage == "exploring" {
+				stage = fmt.Sprintf("exploring, turn %d", c.Turn)
+			}
+			if i > 0 {
+				word = "     "
+			}
+			fmt.Fprintf(w, "%s    %s, %s, %s, started %s\n", word, c.Slug, stage, plural(c.Calls, "call")+" ("+plural(c.Errors, "error")+")", ago(now, c.Started))
 		}
-		fmt.Fprintf(w, "now      %s, %s, %s, started %s\n", c.Slug, stage, plural(c.Calls, "call")+" ("+plural(c.Errors, "error")+")", ago(now, c.Started))
 	} else if p := s.Progress; p != nil {
 		fmt.Fprintf(w, "now      evaluating %s, %s\n", p.Model, progressLine(*p, now))
 	} else if s.Evaluating != "" {
@@ -178,6 +183,13 @@ func printStatus(w io.Writer, s stats.Stats, n int, now time.Time) {
 		fmt.Fprintf(w, "now      idle\n")
 	}
 
+	if p := s.Pace; p != nil && p.Lanes > 0 && p.Model == s.Model {
+		var r []string
+		for i, x := range p.Rates {
+			r = append(r, fmt.Sprintf("%d: %.1f", i+1, x))
+		}
+		fmt.Fprintf(w, "pace     %s at once with the model · tokens a second by how many: %s · measured %s\n", plural(p.Lanes, "test"), strings.Join(r, ", "), ago(now, p.At))
+	}
 	if d := s.Daily; d != nil {
 		fmt.Fprintf(w, "daily    %s of %s checked in the last day, %d answered · %d of %s that worked before worked again · %d to test again for it · last %s\n",
 			thousands(int64(d.Checked)), plural(d.Servers, "server"), d.Answered, d.Worked, plural(d.Repeated, "call"), d.Changed, ago(now, d.Last))

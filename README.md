@@ -471,6 +471,9 @@ comes back when a call errors"). Beside those tests, every
 server on the list is opened and its working calls made again with no model, round after round, each
 server at most every six hours (`-daily`). `anchor-lab status` says how long a check and a round take. Changing the model tests them all again.
 
+Several servers are tested at once when the model's server takes several conversations and writes more that way,
+which the harness measures for itself (MODELS.md, "Several at once"; `-lanes`). The checks with no model go twelve at a time.
+
 A test starts with what the lab already knows: the calls the model found in the last four weeks are made
 again without it, a tool it failed at in two tests on two days is left for a week and its last call made once, and the
 model is asked about the rest (DESIGN.md, "The model is asked only what it hasn't settled"). In a result, `kept` and

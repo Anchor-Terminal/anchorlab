@@ -34,6 +34,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -138,6 +139,7 @@ func run(args []string) error {
 	pause := fs.Duration("pause", 2*time.Second, "between two servers")
 	evalsEvery := fs.Int("evals-every", 20, "servers tested between two evaluations: one evaluation, then this many servers, then the next; 0 runs every evaluation waiting before the next server")
 	every := fs.Duration("daily", dailyEvery, "the least between two checks of one server: every server on the list is opened and the calls that worked are made again, with no model, round after round, through a pause too (daily.go); 0 for never")
+	side := fs.Int("lanes", 0, "servers tested at once with the model; 0 measures what the model's server does best with, once a week (lanes.go)")
 	asks := fs.Bool("same", true, "ask every tool that does a job the same question, and judge the answers (same.go)")
 	contact := fs.String("contact", "agents@anchorterminal.com", "the contact address in the User-Agent")
 	boxKey := fs.String("box-key", boxKeyPath(), "the box's private key, for opening the keys we were given (default: from systemd's LoadCredential)")
@@ -154,11 +156,16 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	var holding sync.Mutex // several tests wait out a pause, and one says so
 	o := agent.Options{
 		Journal: j, Limits: gateway.DefaultLimits, Version: version, MaxTurns: 12, JobTimeout: 90 * time.Second, Attempts: 3,
 		UserAgent: fmt.Sprintf("anchor-lab/%s (+https://www.anchorterminal.com/benchmark/; %s)", version, *contact),
 		Dial:      dialer(*sock, *unsafeCells),
-		Hold:      func(ctx context.Context) { hold(ctx, j, *state) },
+		Hold: func(ctx context.Context) {
+			holding.Lock()
+			defer holding.Unlock()
+			hold(ctx, j, *state)
+		},
 	}
 	// keys we were given, sealed to the box: opened with its key, which only this service reads
 	if p := *boxKey; p != "" {
@@ -225,10 +232,10 @@ func run(args []string) error {
 		defer func() { stop(); <-stopped }()
 	}
 	// and so do the questions every tool of a kind is asked, whose recipes the model makes between tests
-	lane := newSames(*state, inUse, o)
+	sameLane := newSames(*state, inUse, o)
 	if *asks && !*once && *only == "" {
 		stopped := make(chan struct{})
-		go func() { defer close(stopped); lane.asking(root, *list) }()
+		go func() { defer close(stopped); sameLane.asking(root, *list) }()
 		defer func() { stop(); <-stopped }()
 	}
 	// explore is one server's test, once the daily round is off its host
@@ -332,6 +339,10 @@ func run(args []string) error {
 	}
 	// one evaluation, then -evals-every servers, then the next: neither holds the other up for long
 	gate := newEvalGate(*evalsEvery)
+	many := &lanes{state: *state, fixed: *side, now: time.Now, event: func(ev string, fields map[string]any) { j.Event("", ev, fields) },
+		client: func(m string) (*brain.Client, error) {
+			return newBrain(*modelURL, m, *maxTokens, *modelWait, *temperature)
+		}}
 	evalNow := func(limit int) {
 		if limit >= 0 {
 			gate.ran(evalQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature, limit))
@@ -367,30 +378,15 @@ func run(args []string) error {
 		}
 		use(current())
 		if err == nil && *asks && !*once && *only == "" && o.Brain != nil {
-			lane.recipes(ctx, o.Brain, o.Model, f.Targets, sameMakes)
+			sameLane.recipes(ctx, o.Brain, o.Model, f.Targets, sameMakes)
 		}
-		var todo []targets.Target
-		switch {
-		case *only != "":
-			for _, t := range f.Targets {
-				if t.Slug == *only {
-					todo = append(todo, t)
-				}
-			}
-		default:
-			todo = last.due(f.Targets, o.Model, time.Now())
-			if !*once && len(todo) > 1 {
-				todo = todo[:1] // the next is chosen after this one, when what's due may have changed
-			}
-		}
-		tested := 0
-		one := func(t targets.Target) {
+		one := func(o agent.Options, t targets.Target) {
 			for _, r := range explore(ctx, o, t) {
 				if r.Withheld != "" {
 					// the box failed under the explore: nothing written, and the server is tested
 					// again in an hour
 					fmt.Printf("%s %-8s %s: not written, the %s failed under it\n", r.Ended.Format("15:04:05"), r.Task, r.Slug, r.Withheld)
-					last.broken[t.Slug] = r.Ended
+					last.broke(t.Slug, r.Ended)
 					continue
 				}
 				fmt.Printf("%s %-8s %s: %s, %s, %d tools, %d calls, %d errors\n", r.Ended.Format("15:04:05"), r.Task, r.Slug, r.Status, r.Outcome, r.Tools, r.Calls, r.Errors)
@@ -398,18 +394,91 @@ func run(args []string) error {
 					last.note(r)
 				}
 			}
-			tested++
-			gate.tested(1)
 			sleep(ctx, *pause)
 		}
-		for _, t := range todo {
-			if ctx.Err() != nil {
-				break
+		if *once || *only != "" { // one after another
+			for _, t := range f.Targets {
+				if ctx.Err() == nil && t.Slug == *only {
+					one(o, t)
+				}
 			}
-			one(t)
-		}
-		if *once || *only != "" {
+			if *only == "" {
+				for _, t := range last.due(f.Targets, o.Model, time.Now()) {
+					if ctx.Err() == nil {
+						one(o, t)
+					}
+				}
+			}
 			return nil
+		}
+		// several tests at once, each with a client of its own, until something else wants the model
+		sides := []agent.Options{o}
+		if b, ok := o.Brain.(*brain.Client); ok && ctx.Err() == nil {
+			sides = sides[:0]
+			for _, c := range many.brains(ctx, o.Model, b) {
+				so := o
+				so.Brain = c
+				sides = append(sides, so)
+			}
+		}
+		testing, begun, model := map[string]bool{}, 0, o.Model
+		var busy sync.Mutex // for testing: begun is only used where one lane at a time picks
+		ongoing := func() int {
+			busy.Lock()
+			defer busy.Unlock()
+			return len(testing)
+		}
+		recipesNow := false // the first lane's own: it makes some between two of its tests, as here above
+		started := func(t targets.Target) (targets.Target, bool, bool) {
+			busy.Lock()
+			testing[t.Slug] = true
+			busy.Unlock()
+			begun++
+			gate.tested(1)
+			return t, true, false
+		}
+		all := func(pick func(list []targets.Target) (targets.Target, bool, bool)) int {
+			return together(ctx, len(sides), func() (none targets.Target, ok, wait bool) {
+				// one test at least, whatever is waiting: it had its turn above
+				if ctx.Err() != nil || begun > 0 && (asked(*state, gate.limit() >= 0) || current() != model) {
+					return none, false, false
+				}
+				if f, _, err := targets.Load(*list); err == nil {
+					return pick(f.Targets)
+				}
+				return none, false, false
+			}, func(lane int, t targets.Target) {
+				if lane == 0 {
+					if so := sides[0]; recipesNow && *asks && so.Brain != nil {
+						sameLane.recipes(ctx, so.Brain, so.Model, f.Targets, sameMakes)
+					}
+					recipesNow = true
+				}
+				one(sides[lane], t)
+				busy.Lock()
+				delete(testing, t.Slug)
+				busy.Unlock()
+			})
+		}
+		free := func(list []targets.Target) (out []targets.Target) { // not being tested, nor on a host in use
+			busy.Lock()
+			defer busy.Unlock()
+			for _, t := range list {
+				if !testing[t.Slug] && !inUse.busy(hostOf(t)) {
+					out = append(out, t)
+				}
+			}
+			return out
+		}
+		tested := 0
+		if err == nil {
+			tested = all(func(list []targets.Target) (none targets.Target, ok, wait bool) {
+				due := last.due(list, model, time.Now())
+				if can := free(due); len(can) > 0 {
+					return started(can[0])
+				}
+				return none, false, len(due) > ongoing() // the rest are on hosts in use
+			})
 		}
 		if tested == 0 {
 			// no server due: the next evaluation waiting goes whatever the gate says, one at a time
@@ -427,9 +496,19 @@ func run(args []string) error {
 			}
 			if ran == 0 && ctx.Err() == nil {
 				// nothing asked for either: a server's next test early, so the lab isn't idle
-				if t, ok := last.early(f.Targets, o.Model, time.Now()); ok && err == nil {
-					one(t)
-				} else {
+				ran := 0
+				if err == nil {
+					ran = all(func(list []targets.Target) (none targets.Target, ok, wait bool) {
+						if begun > 0 && len(last.due(list, model, time.Now())) > ongoing() {
+							return none, false, false
+						}
+						if t, ok := last.early(free(list), model, time.Now()); ok {
+							return started(t)
+						}
+						return none, false, false
+					})
+				}
+				if ran == 0 {
 					sleep(ctx, time.Minute)
 				}
 			}

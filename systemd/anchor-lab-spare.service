@@ -1,0 +1,60 @@
+# The spare cores fuzz the lab's own code (cmd/anchor-lab/spare.go; DESIGN.md, "The spare cores try to
+# break the lab's own code"). Last in line for a core, for the disk and for memory, with no network, no
+# key, and one folder it can write to.
+[Unit]
+Description=Anchor lab's spare cores
+After=anchor-lab.service
+
+[Service]
+User=anchorlab
+Group=anchorlab
+EnvironmentFile=-/etc/anchor-lab/env
+ExecStart=/usr/local/bin/anchor-lab spare -state /var/lib/anchor-lab -cores "${ANCHOR_LAB_SPARE}"
+Environment=ANCHOR_LAB_SPARE=
+Restart=on-failure
+RestartSec=60
+
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+Nice=19
+CPUWeight=idle
+MemoryMax=8G
+MemorySwapMax=0
+OOMScoreAdjust=900
+OOMPolicy=continue
+TasksMax=4096
+
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ReadOnlyPaths=/var/lib/anchor-lab
+ReadWritePaths=/var/lib/anchor-lab/spare
+InaccessiblePaths=-/etc/anchor-lab -/var/lib/anchor-lab/inbox/keys
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

@@ -44,3 +44,11 @@ git diff --quiet HEAD -- 2>/dev/null || commit="$commit.dirty"
 go build "${tags[@]}" -trimpath -ldflags "-X main.version=$(date -u +%Y.%m.%d-%H%M)+$commit" -o anchor-lab ./cmd/anchor-lab
 took "the build"
 ./anchor-lab version
+# the fuzz targets as programs of their own, which the spare cores run (cmd/anchor-lab/spare.go). They're
+# in files called fuzz_test.go and nowhere else
+rm -rf fuzz-bin && mkdir fuzz-bin
+for f in */fuzz_test.go; do
+    p="$(dirname "$f")"
+    go test -c -trimpath -fuzz=. -o "fuzz-bin/$p.test" "./$p"
+done
+took "the fuzz targets"

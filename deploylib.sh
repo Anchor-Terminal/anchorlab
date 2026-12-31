@@ -86,6 +86,7 @@ quiet_ticker() {
 code_list() {
     {
         git ls-files -co --exclude-standard | grep -vE '(^|/)[^/]*\.md$|_test\.go$|^LICENSE$|^\.gitignore$|^\.claude/|^deploy(lib)?\.sh$|^models/fetch\.sh$|^private/settings\.example\.env$' || true
+        git ls-files -co --exclude-standard '*/fuzz_test.go' # tests that are installed: the spare cores run them
         printf '%s\n' private/settings.env
         if [ -n "${ANCHOR_LAB_BENCH_CASES:-}" ]; then printf '%s\n' "$ANCHOR_LAB_BENCH_CASES"; fi
     } | sort -u | while IFS= read -r f; do

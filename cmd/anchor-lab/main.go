@@ -7,6 +7,7 @@
 //	anchor-lab cell      one cell: build and run one program from standard input (systemd starts it)
 //	anchor-lab sync      what the site's server may ask over SSH: "export N" or "targets"
 //	anchor-lab same      how tools that do one job answered the same question
+//	anchor-lab spare     the spare cores fuzz the lab's own code (a service of its own)
 //	anchor-lab stats     numbers about the lab over HTTP, for the site's admin page and nobody else
 //	anchor-lab judge     ask the judge about a picture, from a terminal on the box
 //	anchor-lab decide    put decision models through questions with known answers
@@ -62,13 +63,15 @@ var defaultState = "/var/lib/anchor-lab"
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: anchor-lab run | bench | eval | preflight | cell | sync | same | stats | judge | decide | status | model | targets | retest | pause | skip | api | boxkey | version")
+		fmt.Fprintln(os.Stderr, "usage: anchor-lab run | bench | eval | preflight | cell | sync | same | spare | stats | judge | decide | status | model | targets | retest | pause | skip | api | boxkey | version")
 		os.Exit(2)
 	}
 	var err error
 	switch cmd, args := os.Args[1], os.Args[2:]; cmd {
 	case "run":
 		err = run(args)
+	case "spare":
+		err = spareCmd(args)
 	case "bench":
 		err = benchCmd(args)
 	case "eval":
@@ -339,7 +342,8 @@ func run(args []string) error {
 	}
 	// one evaluation, then -evals-every servers, then the next: neither holds the other up for long
 	gate := newEvalGate(*evalsEvery)
-	many := &lanes{state: *state, fixed: *side, now: time.Now, event: func(ev string, fields map[string]any) { j.Event("", ev, fields) },
+	journal.HoldSpare(*state, false) // a hold from before a restart
+	many := &lanes{state: *state, fixed: *side, settle: 5 * time.Second, now: time.Now, event: func(ev string, fields map[string]any) { j.Event("", ev, fields) },
 		client: func(m string) (*brain.Client, error) {
 			return newBrain(*modelURL, m, *maxTokens, *modelWait, *temperature)
 		}}
@@ -371,8 +375,10 @@ func run(args []string) error {
 		if err == nil && !*once && *only == "" {
 			// benches and retests asked for since the last test, an evaluation when the gate says
 			// one is due, then the model as it stands now
-			benchQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature)
-			decideQueued(ctx, j, *state, *modelURL)
+			timed(*state, asked(*state, false), func() {
+				benchQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature)
+				decideQueued(ctx, j, *state, *modelURL)
+			})
 			evalNow(gate.limit())
 			gate.tested(retestQueued(f.Targets))
 		}
@@ -483,8 +489,10 @@ func run(args []string) error {
 		if tested == 0 {
 			// no server due: the next evaluation waiting goes whatever the gate says, one at a time
 			// so a server that falls due meanwhile is tested before the one after
-			benchQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature)
-			decideQueued(ctx, j, *state, *modelURL)
+			timed(*state, asked(*state, false), func() {
+				benchQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature)
+				decideQueued(ctx, j, *state, *modelURL)
+			})
 			limit := 1
 			if *evalsEvery <= 0 {
 				limit = 0

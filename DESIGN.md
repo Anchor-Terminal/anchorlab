@@ -213,11 +213,33 @@ small, they use the standard library only, and they treat everything above as da
   - *A test takes longer by the clock* when others share the model, and the time it reports (`wallMs`, `modelMs`) says
     so. No score uses either. What's scored, how long a server took to answer, is timed by the gateway around each
     call and has no model in it.
-  - *Not run on the box yet.* Tried against a stand-in for llama.cpp's server, with the way it shares a context
-    and keeps each conversation's prompt read in its source. The first thing to look at after a deploy is `pace`
-    in `anchor-lab status`.
+  - *On the box since the afternoon of 31 December.* In its first five hours it did 28.8 tests an hour, where the
+    build before did 12.7 over a day and a half, and most of the time four went on at once (the site's
+    `/api/v1/lab.json`).
   - *Rejected:* a second model on the processor's cores. They share their memory with the GPU, and reading
     memory is what limits it, so a model there would take from the one that does the work.
+- **The spare cores try to break the lab's own code (31 December 2026).** Vlad: "can we make sure we use more of
+  the cpu as well for things? cpu is still at 1% usage". Testing servers has no more work for a processor: it waits for
+  the model and for other people's machines. What does get better with every core it's given is fuzzing: making up
+  answers no server has sent yet, millions of them, and checking that the code keeps its rules whatever it's sent. This
+  code reads whatever strangers send, and it holds their keys.
+  - *It earned its place first.* Five rules were written and tried on two cores for under a minute each. One broke at
+    once: a key that a server sent back with JSON's escapes in it (`sk\/live`, as PHP writes a slash) was left in an
+    answer that isn't one JSON document, and in JSON inside a text, which is how most MCP tools answer. The model's
+    program could read it and a transcript could hold it. Only a key with a slash, a plus or another character some
+    server escapes was open to it. `redact` reads the escapes now, at any depth.
+  - *What runs* is `anchor-lab spare`, a service of its own (`anchor-lab-spare.service`) that takes the fuzz targets
+    in turn, ten minutes each. They're in files called `fuzz_test.go`, `build.sh` makes programs of them, and
+    `install.sh` puts them on the box. A new rule is a function in one of those files and nothing else.
+  - *It must cost the model nothing worth having.* The cores share their memory and their power with the GPU, so how
+    many can work is measured, as the lanes are: the harness times the model with the spare cores idle and with
+    half of the machine's at work, and halves that until the model loses no more than 5%. It can come out as
+    none. The service is last in line for a core, and stops for a bench, a decision run and a pause.
+  - *It stops when it has nothing to find.* A target with no new way through the code for half an hour rests for a day.
+    So the cores are busy after a deploy and quiet some hours later, which is what's useful and not what fills a graph.
+  - *What it finds stays on the box,* in `spare/found`: the input as Go writes one, and what the test said. The stats
+    carry numbers. A target that broke isn't run again until another build.
+  - *Rejected:* work made up to raise the number. Heat and noise in a room, and power the GPU could have had.
 - **The program sees what the server said.** A tool's error text and the body of an HTTP error
   come back in the reply's `Error`, which the SDK documents as why the call failed. Before, `Error`
   held a fixed phrase and the text sat in `Text`, so a model printing `Error` never saw "missing
@@ -1889,6 +1911,7 @@ real run, because the page should be shaped by what the results look like.
 | The first two once the tests agree and the daily round vouches for them, and how many have to | 7 days, 14 days; 3 in a row and 2, on two days or more | `settledAt`, `settledAll`, `lastTest.vouched` |
 | Between two servers | 2 s | `-pause` |
 | The daily round: the least between two checks of a server, checks at once, one check at most | 6 h, 12, 3 min | `-daily`, `dailyAtOnce`, `checkLimit` |
+| The spare cores: at most, what the model may lose, a target's turn, how long with nothing new, its rest | half, 5%, 10 min, 30 min, 24 h | `ANCHOR_LAB_SPARE`, `spareLoss`, `spareSlice`, `spareQuiet`, `spareRest` |
 | Tests at once: the most, what several have to gain, how long a measurement stands, the least context for one | 8, 15%, 7 days, 49,152 tokens | `paceMost`, `paceGain`, `paceAgain`, `laneLeast` |
 | Rounds kept, and in the stats; the slowest checks named there | 120, 8; 10 | `keepRounds`, `roundsShown`, `slowestChecks` |
 | Calls a check makes again, and the arguments kept for one | 40, 8 KB | `checkTools`, `checkArgs` in `agent/check.go` |

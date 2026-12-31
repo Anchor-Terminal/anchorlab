@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -541,7 +542,80 @@ func (s *Session) redact(b []byte) []byte {
 			b = bytes.ReplaceAll(b, k, []byte("[key]"))
 		}
 	}
+	if len(s.secrets) > 0 && bytes.IndexByte(b, '\\') >= 0 {
+		b = s.redactEscaped(b)
+	}
 	return b
+}
+
+// redactEscaped finds the key where it's written with backslashes: "sk\/live", "\u0073k/live", and either
+// of them again inside a text that's JSON itself, which is how most tools answer. It looks for the key
+// in b with every escape read and every other backslash left out, and blanks the bytes that said it.
+func (s *Session) redactEscaped(b []byte) []byte {
+	said := make([]byte, 0, len(b))  // b without its escapes
+	from := make([]int32, 0, len(b)) // where each byte of said starts in b, with the backslashes before it
+	for i := 0; i < len(b); {
+		start := i
+		for i < len(b) && b[i] == '\\' {
+			i++
+		}
+		if i == len(b) {
+			break
+		}
+		c, n := b[i], 1
+		if i > start && c == 'u' && i+5 <= len(b) {
+			if r, err := strconv.ParseUint(string(b[i+1:i+5]), 16, 16); err == nil && r < 0x80 {
+				c, n = byte(r), 5
+			}
+		}
+		said, from = append(said, c), append(from, int32(start))
+		i += n
+	}
+	// where each form of the key is next, looked for again only once that's behind us: a server that
+	// repeats the key a hundred thousand times mustn't cost a hundred thousand searches of the rest
+	type form struct {
+		key  []byte
+		next int // len(said) for nowhere
+	}
+	var forms []form
+	find := func(key []byte, at int) int {
+		if i := bytes.Index(said[at:], key); i >= 0 {
+			return at + i
+		}
+		return len(said)
+	}
+	for _, k := range s.secrets {
+		if k = bytes.ReplaceAll(k, []byte{'\\'}, nil); len(k) >= 4 {
+			forms = append(forms, form{k, find(k, 0)})
+		}
+	}
+	var out []byte
+	done := 0 // of b, copied or blanked
+	for at := 0; ; {
+		first, size := len(said), 0
+		for i := range forms {
+			f := &forms[i]
+			if f.next < at {
+				f.next = find(f.key, at)
+			}
+			if f.next < first || f.next == first && len(f.key) > size {
+				first, size = f.next, len(f.key)
+			}
+		}
+		if first == len(said) {
+			break
+		}
+		out = append(append(out, b[done:from[first]]...), "[key]"...)
+		if at = first + size; at < len(from) {
+			done = int(from[at])
+		} else {
+			done = len(b)
+		}
+	}
+	if done == 0 {
+		return b
+	}
+	return append(out, b[done:]...)
 }
 
 // blank is redact for JSON, done to what its strings say and not to how they're written: JSON has

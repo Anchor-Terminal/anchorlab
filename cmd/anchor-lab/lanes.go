@@ -32,30 +32,39 @@ func measure(ctx context.Context, most int, say func(ctx context.Context, lane, 
 	}
 	rates := map[int]float64{}
 	for n := 1; n <= most; n++ {
-		var wg sync.WaitGroup
-		tokens, errs := make([]int, n), make([]error, n)
-		began := time.Now()
-		for i := range n {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				tokens[i], errs[i] = say(ctx, i, n)
-			}()
-		}
-		wg.Wait()
-		if err := errors.Join(errs...); err != nil {
+		r, err := together1(ctx, n, n, say)
+		if err != nil {
 			return nil, err
 		}
-		sum := 0
-		for _, t := range tokens {
-			sum += t
-		}
-		if sum == 0 {
-			return nil, errors.New("the model's server doesn't count tokens")
-		}
-		rates[n] = math.Round(100*float64(sum)/max(time.Since(began).Seconds(), 1e-3)) / 100
+		rates[n] = r
 	}
 	return rates, nil
+}
+
+// together1 is the tokens a second n conversations write together, one reply each.
+func together1(ctx context.Context, n, round int, say func(ctx context.Context, lane, round int) (int, error)) (float64, error) {
+	var wg sync.WaitGroup
+	tokens, errs := make([]int, n), make([]error, n)
+	began := time.Now()
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tokens[i], errs[i] = say(ctx, i, round)
+		}()
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return 0, err
+	}
+	sum := 0
+	for _, t := range tokens {
+		sum += t
+	}
+	if sum == 0 {
+		return 0, errors.New("the model's server doesn't count tokens")
+	}
+	return math.Round(100*float64(sum)/max(time.Since(began).Seconds(), 1e-3)) / 100, nil
 }
 
 // lanesFor is how many lanes a measurement says to use: the smallest count close to the best one, or one
@@ -84,14 +93,28 @@ type lanes struct {
 	event  func(ev string, fields map[string]any)
 	now    func() time.Time
 
-	failed time.Time // the last measurement that didn't work
-	model  string
-	have   []*brain.Client
+	settle time.Duration // given to the spare cores to get going before a rate beside them is taken
+
+	failed      time.Time // the last measurement that didn't work
+	spareFailed time.Time // and of the spare cores
+	model       string
+	have        []*brain.Client
 }
 
 // brains is a client for each lane. It asks the model's server what it offers, and measures when nothing
 // is known for this model on this build. Anything that goes wrong is one lane, as it always was.
 func (l *lanes) brains(ctx context.Context, model string, one *brain.Client) []*brain.Client {
+	have := l.sides(ctx, model, one)
+	if ctx.Err() == nil {
+		l.spare(ctx, model, len(have), func() (string, error) {
+			p, err := one.Props(ctx)
+			return p.Build, err
+		})
+	}
+	return have
+}
+
+func (l *lanes) sides(ctx context.Context, model string, one *brain.Client) []*brain.Client {
 	if l.fixed == 1 {
 		return []*brain.Client{one}
 	}
@@ -134,14 +157,11 @@ func (l *lanes) measured(ctx context.Context, model string, props brain.Props, m
 		return 1
 	}
 	began := l.now()
-	rates, err := measure(ctx, most, func(ctx context.Context, lane, round int) (int, error) {
-		c, err := l.client(model)
-		if err != nil {
-			return 0, err
-		}
-		c.MaxTokens = paceTokens
-		_, use, err := c.Chat(ctx, paceTalk(lane, round))
-		return use.OutputTokens, err
+	var rates map[int]float64
+	var err error
+	timed(l.state, true, func() {
+		sleep(ctx, l.settle) // for the spare cores to stop
+		rates, err = measure(ctx, most, l.say(model))
 	})
 	if err != nil {
 		if ctx.Err() == nil {
@@ -156,6 +176,19 @@ func (l *lanes) measured(ctx context.Context, model string, props brain.Props, m
 	}
 	l.event("pace.measured", map[string]any{"model": model, "lanes": p.Lanes, "rates": rates, "ms": l.now().Sub(began).Milliseconds()})
 	return p.Lanes
+}
+
+// say is one reply of a measurement: it has the model write, and counts the tokens.
+func (l *lanes) say(model string) func(ctx context.Context, lane, round int) (int, error) {
+	return func(ctx context.Context, lane, round int) (int, error) {
+		c, err := l.client(model)
+		if err != nil {
+			return 0, err
+		}
+		c.MaxTokens = paceTokens
+		_, use, err := c.Chat(ctx, paceTalk(lane, round))
+		return use.OutputTokens, err
+	}
 }
 
 // paceTalk is a conversation like a test's: a few tools, and a program to write. The first line

@@ -38,6 +38,7 @@ bench/zz_private.go
 bench/zz_private_test.go
 # the binary build.sh writes
 /anchor-lab
+/fuzz-bin/
 /targets.json
 
 # our own things, never public (private/README.md): results, settings, presets, notes

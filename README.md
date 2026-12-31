@@ -474,6 +474,13 @@ server at most every six hours (`-daily`). `anchor-lab status` says how long a c
 Several servers are tested at once when the model's server takes several conversations and writes more that way,
 which the harness measures for itself (MODELS.md, "Several at once"; `-lanes`). The checks with no model go twelve at a time.
 
+**The spare cores** fuzz the lab's own code, in `anchor-lab-spare.service`: they make up answers and look for one
+that breaks a rule the code has to keep (DESIGN.md, "The spare cores try to break the lab's own code"). The harness
+measures how many can work before the model feels it. `anchor-lab status` has a line for it, and what it finds is in
+`/var/lib/anchor-lab/spare/found`. `ANCHOR_LAB_SPARE` in `/etc/anchor-lab/env` is the most cores it may use: empty is half
+of them and 0 turns it off. `sudo bash install.sh` puts a change there to work. To run it by hand, without a harness:
+`anchor-lab spare -always -cores 4 -dir fuzz-bin -state <a folder>`.
+
 A test starts with what the lab already knows: the calls the model found in the last four weeks are made
 again without it, a tool it failed at in two tests on two days is left for a week and its last call made once, and the
 model is asked about the rest (DESIGN.md, "The model is asked only what it hasn't settled"). In a result, `kept` and

@@ -14,7 +14,7 @@ private bench set.
 - The formats are contracts with the site: `anchor-lab-result/1` (`journal/journal.go`),
   `anchor-lab-stats/1` (`stats/stats.go`), `anchor-lab-targets/1` (`targets/targets.go`),
   `anchor-lab-judge/1` and `anchor-lab-verdict/1` (`judge/judge.go`), `anchor-lab-ask/1` and
-  `anchor-lab-answer/1` (`ask/ask.go`). A change
+  `anchor-lab-answer/1` (`ask/ask.go`), `anchor-lab-same/1` (`same/same.go`). A change
   to what a field means is a new version, and the site's side changes in the same breath.
 - A stranger's text goes to a model's server through `plain/` and no other way: `brain` and `ask` do
   it on the way out, and `TestEveryWayToAskAModel` fails when code asks a model somewhere new. A

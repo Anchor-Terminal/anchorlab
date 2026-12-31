@@ -20,6 +20,10 @@ type Works struct {
 	Made  time.Time                  `json:"made"`  // when the explore ended
 	Tools map[string]json.RawMessage `json:"tools"` // empty when nothing answered
 	List  string                     `json:"list"`  // the tool list's fingerprint then
+	// Dry is the same for the tools called in the dry run they declare, and Tried the last call of each
+	// tool that never answered. The daily round makes neither: they're for the next test
+	Dry   map[string]json.RawMessage `json:"dry,omitempty"`
+	Tried map[string]json.RawMessage `json:"tried,omitempty"`
 }
 
 func worksFile(state, slug string) string {

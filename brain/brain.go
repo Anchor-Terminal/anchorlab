@@ -90,6 +90,10 @@ type Client struct {
 	// request. Zero sends everything and asks nothing.
 	MaxContext int
 
+	// Share is how many conversations the model's context is divided between, when the lab holds several at
+	// once: 0 and 1 are the whole of it.
+	Share int
+
 	per    atomic.Uint64 // characters to a token, as the server last counted them (learn)
 	window atomic.Int64  // the context this model has, capped at MaxContext; 0 until the server is asked
 	said   atomic.Bool   // the server said it, where false is the lab assuming AssumedContext
@@ -113,6 +117,7 @@ func (c *Client) Loaded(ctx context.Context) (int, error) {
 // when the server doesn't say.
 type Props struct {
 	Context  int
+	Slots    int                // the conversations it takes at once (llama.cpp's -np)
 	Sampling map[string]float64 // temperature, top_p, top_k, min_p, repeat_penalty, presence_penalty
 	Template string             // the chat template, as the server has it
 	Build    string             // the server's build, such as b12611-abc1234
@@ -153,11 +158,12 @@ func (c *Client) Props(ctx context.Context) (Props, error) {
 		} `json:"default_generation_settings"`
 		Template string `json:"chat_template"`
 		Build    string `json:"build_info"`
+		Slots    int    `json:"total_slots"`
 	}
 	if json.Unmarshal(raw, &out) != nil {
 		return Props{}, nil
 	}
-	p := Props{Context: max(out.Settings.Context, 0), Template: out.Template, Build: out.Build}
+	p := Props{Context: max(out.Settings.Context, 0), Template: out.Template, Build: out.Build, Slots: max(out.Slots, 0)}
 	for _, k := range []string{"temperature", "top_p", "top_k", "min_p", "repeat_penalty", "presence_penalty"} {
 		if v, ok := out.Settings.Params[k].(float64); ok {
 			if p.Sampling == nil {
@@ -189,7 +195,7 @@ func (c *Client) Window(ctx context.Context) (int, bool) {
 	if !said {
 		n = AssumedContext
 	}
-	n = min(n, c.MaxContext)
+	n = min(n/max(c.Share, 1), c.MaxContext)
 	c.said.Store(said)
 	c.window.Store(int64(n))
 	return n, said

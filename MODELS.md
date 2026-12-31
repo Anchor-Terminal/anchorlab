@@ -156,8 +156,8 @@ The first request for a model loads it, which takes from a few seconds to a minu
 
 ## 5. The settings, model by model
 
-`models/presets.ini` holds them. Everything shares one slot (the lab asks one thing at a time), all
-layers on the GPU, and an 8,192-token cap on thinking. The cap is there
+`models/presets.ini` holds them. Everything has one slot (one conversation at a time) but the model the
+lab tests servers with, below, all layers on the GPU, and an 8,192-token cap on thinking. The cap is there
 because thinking counts against the harness's 16,384-token reply: without it, a model that thinks
 at length runs out before it writes the program. Raise both together, `-max-tokens` on the harness
 and `reasoning-budget` here. They were 4,096 and 2,048 until 22 November 2026.
@@ -186,6 +186,15 @@ chose (the journal says `model.unloaded`, and `journalctl -u llama-server` says 
 131072` to stop a small model taking most of the GPU for a context the harness won't use. Not `c =
 0`, which asks for the whole trained context whether it fits or not. This hasn't run on the box
 yet: the first `anchor-lab model` after an install is the check that it does what it says.
+
+**Several at once.** `qwen3.8-flash-next` has `np = 4` and `kv-unified = true`: four conversations at once, out
+of one context. Without the second line llama.cpp gives each slot a quarter of the context for good, and an
+evaluation, which runs alone, would have a quarter too. The harness asks the server how many slots there are,
+and once a week, or for another model or build, it measures how much they all write together with one, two,
+three and four going, which takes a few minutes. It runs as many tests at once as that says, each with an equal share of
+the context and never under 49,152 tokens. `anchor-lab status` shows the measurement, `-lanes` on `anchor-lab run`
+sets the number by hand, and `-lanes 1` is one at a time. To let another model do it, give its section the same
+two lines. If a model won't load with them, take them out: nothing else depends on them.
 
 Sampling is each publisher's own recommendation, from their model card. The harness sends no
 temperature of its own unless `ANCHOR_LAB_TEMPERATURE` is set, so these apply.

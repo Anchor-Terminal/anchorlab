@@ -89,6 +89,62 @@ small, they use the standard library only, and they treat everything above as da
   status, `auth`; after two of them with nothing that worked, the gateway stops sending that server
   calls for the run and tells the program why; and a run where every call came back that way has
   status `auth` and outcome `none`, not `failure`.
+- **The same question to every tool that does a job (31 December 2026).** Vlad: "look a bit more at the tools
+  and apis we are testing and fure out if similar tools give similar answers, we need do have a way to judge the
+  answer too". A test finds out whether a tool can be called. A converter that turns 100 euros into the wrong
+  dollars answers every call. So package `same` has questions several tools can take, and says who was right.
+  - *Where the right answer comes from,* never a model: worked out by a few lines of Go (miles in kilometres, the
+    time in Lima, the date of Easter Monday), looked up by the harness (a domain's mail servers), or agreed by three
+    tools or more from separate companies who are over half of all that answered. Where it's none of
+    those, the round is `open` and nobody was wrong: two CVE lists gave a flaw 9.1 that night and a third 9.8.
+  - *The model writes a recipe, once a tool* (`same.Make`): how it's called for this question, and where in what
+    it answers the answer is, picked from a list of every place in the JSON. It's tried on two different inputs
+    before it's kept. From then on a round is calls and arithmetic, so it costs the GPU nothing.
+  - *This repository is public, and the questions with it.* Every round draws new inputs: a number from
+    thousands, a day from three years, a domain from a list. A server can't have the answer ready, and one that
+    answers a converter's every call rightly to pass is a converter that works.
+  - *A recipe reads and can't mend.* It can say where a value is and move its decimal point (cents, a
+    percentage), and nothing else, so a wrong answer can't be written right. When what it read isn't
+    right, the model is asked to look again and isn't told what right is.
+  - *Wrong is said twice before it stands.* A tool that's out in three rounds running has its recipe made
+    again, by a conversation that knows nothing of the first. The mistake may be ours.
+  - *Every six hours a question,* one call a tool, all of them at the same moment (`sameEvery`, `sameAtOnce`). A
+    price that moves is then the same price for everybody.
+  - *It moves no grade.* It isn't in `results.ndjson`. The rounds are in `same/rounds.ndjson`, numbers and
+    fixed words, and the stats carry the latest and the last 30 days (`same`). `anchor-lab same` prints them.
+    What a wrong answer should cost a listing is the site's to decide, once there are some weeks of them.
+  - *Tried on real servers the same night,* with a person in the model's place: 14 questions, about 70 tools, 69
+    seconds a round. Nearly all agreed. One converter was right for pounds and kroner and 5.7% out for dollars, which one
+    question wouldn't have found and three rounds did. One reader of web pages left out the end of a long one.
+  - *And a small model can write the recipes.* A 4B model, far smaller than anything the lab uses, was given 18
+    of those pairs of a question and a server with the real prompts. It wrote 13 recipes and said there was no tool for
+    the job five times, one of which was right and four of which we'd have expected a recipe from. All 13 read the
+    right answer from the real tools, or the one the others gave. A miss costs a tool its place in
+    the round for a while, and no tool a wrong mark.
+  - *Rejected:* asking a model whether an answer is right. It would be one opinion about another's, and
+    a server could talk to it.
+  - *Rejected:* one long list of fixed questions and answers. They'd be in this repository.
+- **A refusal marked as an answer isn't one (31 December 2026).** Vlad: "we need do have a way to judge the
+  answer too". A call counted as answered when it came back without an error, by the server's own marking.
+  Read on 31 December from 1,199 such answers of about 520 servers on the list, 29 were refusals: a demand
+  for payment (14), for a key (9) or an error in the body (6), at 11 servers. One server's every "answer"
+  was a price. The harness reads the body now (package `answer`), and such a call is `pay`, `auth` or
+  `tool_error`, as if the server had said so.
+  - *It's strict,* because a tool about payments or keys has all the same words in its real answers. Only the
+    body's first level counts, or one short line of text, and an error only when the body has nothing else in it: a
+    check of a site that's down has an error in it, and that's what it was asked. What's in doubt
+    is an answer. The test has the real shapes, and the near misses beside them.
+  - *The program is told,* so a call that failed for a missing argument is one the model can mend.
+  - *`pay` is a new status of a call,* for an HTTP 402, JSON-RPC's error 402 (x402 over MCP) and a body that says it. A
+    402 was a plain HTTP error before, so a server that asked for payment on every call came out as a
+    failure where one that wanted a key didn't. Both are now status `auth` with outcome `none`, and
+    `wants` on the result says `pay`. The field is new and changes nothing beside it, so the format stays
+    `anchor-lab-result/1`.
+  - *The daily round reads them too,* so a saved call that only ever got a refusal brings the model back at once.
+  - *The evaluation's calls to Anchor Terminal aren't read this way.* What a model makes of an answer is what's
+    marked there, and no score moves with this.
+  - *What it can't see* is an answer that's wrong, or about something else: one server asked for one
+    address described another. That takes a question whose answer is known.
 - **A server that wants a key costs the model one program, and then none (29 December 2026).** Vlad: "are
   we the most efficent in our tasks, it seems to use a lot of gpu to just get though some basic
   thing,s", then "yeah go for it". Read from the site's results, 297 of the 1,221 tests from 22 to 29
@@ -102,15 +158,66 @@ small, they use the standard library only, and they treat everything above as da
     tools that change nothing and need no arguments, spread over its list. All turned down for want of a
     key is the result it had, with `turns` 0. Any other answer from any of them, and the model has
     the server, with those calls forgotten.
-  - *Known to be locked* is three tests in a row, on two days or more, no tool of it ever having answered,
-    and the model having looked in the last four weeks (`schedule.locked`). The site scores the last 30 days,
-    so a tool that opened where the calls don't look is found inside them. By 29 December that's 161 of the 964.
+  - *Known to be locked* is one test where every call wanted a key, no tool of it ever having answered, and
+    the model having looked in the last week, or in the last four once it has on two days (`schedule.locked`).
+    The site scores the last 30 days, so a tool that opened where the calls don't look is found inside them. It
+    was three tests in a row until 31 December: of 541 tests after a single such one, 11 found a tool that
+    answered, and those three tests took a fifth of the model's time.
   - *The model does it whatever the history* when there's a key for the server, or when somebody asked for the test.
   - *Rejected:* making the same two calls again. 72 of the listings had said "you need a key" in one test
     and something else in another. On a server where some tools are open and some aren't, two refusals first
     decide the test, and repeating them would have kept such a server at nothing.
   - *Still so:* the second refusal ends a test with the model too, so a server like that can come out at nothing on
     a day the program starts with the wrong tools. Changing it moves scores, so it's a decision of its own.
+- **The model is asked only what it hasn't settled (31 December 2026).** Vlad: "i'm sure we can 10x usage or
+  10x speed or something, the lab feels slow and not fully useful now". The model is where the time goes: 124 of
+  the 133 hours the box tested in the week from 24 December. Read from the site's results, 1,039 of
+  that week's 1,630 tests found the same tools answering as the test before. A tool the model had got to
+  answer answered again in 74% of tests. One it had failed at in its last test answered in 5%, after two such
+  tests in 2%, and after that in 1% or none. More than half of what it tried was tools it had failed at before.
+  - *So a test starts with what's known* (`agent/known.go`), when the list of tools hasn't changed. The call the
+    model found for a tool in the last four weeks is made again, with no model, and a tool that answers
+    is settled for the test. One that worked and doesn't now, after a second try, goes back to the model with
+    all its tries. A tool the model tried and failed at in two tests in a row, on two days, is left for a week, and
+    its last call is made once, which is how a tool that's been mended is seen before then.
+  - *The model gets the rest,* told what has answered and with which arguments, since one tool often needs an
+    id another returns. With nothing left, no model is asked and the test is a few calls.
+  - *It scores the same.* The site's Task success counts a tool that answered in any test of the last 30 days, and
+    its Performance times the calls that worked. A call made again is the model's own, four weeks old at most.
+  - *A result says which* (`kept`, `left`, and `held` on each tool), so a reader can tell a test the model did
+    from one it had done before. New fields, and none of the old ones means anything else.
+  - *What it saves.* Played over that week's tests, 900 of the 1,630 leave the model nothing to do, 59 of the 124
+    hours, and the rest have fewer tools to ask about: 2.8 times less of the model's time if that goes down with the
+    tools left. What it would have missed: 115 answers in 9,672 tries that weren't made, less whichever
+    the one call finds, each found a week later at most.
+  - *The model does all of it* for a first test, another model, a changed list, a key that came or went, and a
+    test somebody asked for, which is how a vendor's fix is looked at the same day.
+  - *With nothing due,* a server whose last test left the model nothing isn't tested early.
+  - *Rejected:* leaving out the tests with nothing for the model. A score under 70 counts only with tests on two days,
+    and Performance is the newest test's.
+- **Several tests at once, as many as the box says (31 December 2026).** Vlad: "we use 80% of the gpu but the 32
+  cpu cores are at 1%", and "the lab feels slow". The processor is idle because the lab's work isn't
+  the processor's: 93% of a test is waiting for the model, and most of the rest for other people's servers. So what
+  helps is more of both going on at once.
+  - *The checks with no model go twelve at a time* (`dailyAtOnce`), each of another host. They only wait. Opening 640
+    servers of the list took 11 and a half minutes one after another and 63 seconds twelve at a time, on
+    31 December. A server is still never checked twice in six hours, so nobody is asked more often. Our own line is
+    taken to be down after 20 in a row that can't be reached, where it was 8, and then all twelve wait.
+  - *Tests with the model go side by side too* (`cmd/anchor-lab/lanes.go`), each with its own conversation, session
+    and cell, and never two on one host. One conversation leaves the GPU waiting on memory between tokens, and
+    several share each pass over the model. How much that gives depends on the model, the build and the
+    machine, so it isn't guessed: the harness measures the tokens a second of one, two, three and four together, uses the
+    fewest within 5% of the best, and stays with one when the best isn't 15% more than that.
+  - *A bench, an evaluation, a decision run and a retest have the model to themselves,* as before: their numbers are
+    compared with ones made alone. The lanes finish their tests and stop for them.
+  - *A test takes longer by the clock* when others share the model, and the time it reports (`wallMs`, `modelMs`) says
+    so. No score uses either. What's scored, how long a server took to answer, is timed by the gateway around each
+    call and has no model in it.
+  - *Not run on the box yet.* Tried against a stand-in for llama.cpp's server, with the way it shares a context
+    and keeps each conversation's prompt read in its source. The first thing to look at after a deploy is `pace`
+    in `anchor-lab status`.
+  - *Rejected:* a second model on the processor's cores. They share their memory with the GPU, and reading
+    memory is what limits it, so a model there would take from the one that does the work.
 - **The program sees what the server said.** A tool's error text and the body of an HTTP error
   come back in the reply's `Error`, which the SDK documents as why the call failed. Before, `Error`
   held a fixed phrase and the text sat in `Text`, so a model printing `Error` never saw "missing
@@ -1116,8 +1223,8 @@ small, they use the standard library only, and they treat everything above as da
     wait spared nobody, and it came to over an hour a day.
   - *The pause command stays.* `deploy.sh` uses it to stop the work at a point it can go on from, and it's
     the way to stop the box by hand. The site's button is gone.
-  - *Rejected:* a second test at the same time as the first. The model's server has one slot, with all of the
-    GPU's memory for one context, and what two would do to a test's times has to be measured on the box.
+  - *Rejected then,* and since done ("Several tests at once, as many as the box says"): a second test at the same
+    time as the first.
 - **Round after round, and timed (29 December 2026).** Vlad: "i want some timings how long each too takes to
   check as long as the lab is busy i'm ok for the checks to restart once they end the full list and to
   just document how long it took us to test". The daily round waited between servers so that one round
@@ -1772,7 +1879,8 @@ real run, because the page should be shaped by what the results look like.
 | Tools described in one message, and characters of their descriptions and schemas | 40, 60,000 | `batchTools`, `batchChars` in `agent/agent.go` |
 | One tool's description, and its schema, as the model reads them | 500 and 3,000 characters | `block` in `agent/agent.go` |
 | Tries at one tool | 3 | `Attempts` |
-| Tools a locked server is asked about without the model, tests that make it one, and the longest without the model | 2 to 6, 3 in a row on two days, 28 days | `lockedLeast`, `lockedMost`, `settledAt`, `lockedAsk` |
+| Tools a locked server is asked about without the model, tests that make it one, and the longest without the model | 2 to 6, 1, 7 days and then 28 | `lockedLeast`, `lockedMost`, `lockedSoon`, `lockedAsk` |
+| How long a call the model found is made again without it, the tests that make it give a tool up, and for how long | 28 days, 2 in a row on two days, 7 days | `keepFor`, `leaveAt`, `leaveFor` |
 | Calls to one tool held back because their arguments don't fit its schema, and arguments one of them is told about | 2, 5 | `gateway.HeldBack`, `maxMisfits` |
 | A program's build, and its run | 3 min, 90 s (2 min at most) | `buildLimit`, `JobTimeout`, `maxRunLimit` |
 | A program, and what's kept of its output | 256 KB, 64 KB | `maxSource`, `maxOutput` in `cell.go` |
@@ -1780,10 +1888,15 @@ real run, because the page should be shaped by what the results look like.
 | A server's test stands for: some tools answered, all did, neither or the index's | 1 day, 3 days, 7 days | `againShort`, `againFull`, `-retest` |
 | The first two once the tests agree and the daily round vouches for them, and how many have to | 7 days, 14 days; 3 in a row and 2, on two days or more | `settledAt`, `settledAll`, `lastTest.vouched` |
 | Between two servers | 2 s | `-pause` |
-| The daily round: the least between two checks of a server, between two checks, one check at most | 6 h, 2 s, 3 min | `-daily`, `dailyLeast`, `checkLimit` |
+| The daily round: the least between two checks of a server, checks at once, one check at most | 6 h, 12, 3 min | `-daily`, `dailyAtOnce`, `checkLimit` |
+| Tests at once: the most, what several have to gain, how long a measurement stands, the least context for one | 8, 15%, 7 days, 49,152 tokens | `paceMost`, `paceGain`, `paceAgain`, `laneLeast` |
 | Rounds kept, and in the stats; the slowest checks named there | 120, 8; 10 | `keepRounds`, `roundsShown`, `slowestChecks` |
 | Calls a check makes again, and the arguments kept for one | 40, 8 KB | `checkTools`, `checkArgs` in `agent/check.go` |
 | How old the list of servers gets before the round makes a new one | 20 h | `dailyList` |
+| The same question: between two rounds of one, servers asked at once, servers for one at most | 6 h, 16, 40 | `sameEvery`, `sameAtOnce`, `sameServers` |
+| Recipes made between two tests; replies and calls for one | 3; 8, 5 | `sameMakes`; `makeTurns`, `makeCalls` |
+| Rounds a recipe is out or reads nothing before it's made again, and before a server that can't be asked is looked at again | 3, 30 days | `sameTrouble`, `sameAgain` |
+| Tools that have to agree, from separate companies | 3, and over half | `quorum` in `same/same.go` |
 | With nothing due, a server is tested early once its last test is | 20 h old | `againIdle` |
 | Targets from the listings alone, 14 November 2026 | 61 | `anchor-lab targets -data data` |
 | Bench cases: callable, traps, servers | 43, 7, 5 | `bench/cases.go`, version `anchor-lab-bench/1` |
@@ -2012,8 +2125,9 @@ real run, because the page should be shaped by what the results look like.
   harness that keeps the new scores is installed.
 - **HTTP APIs.** Over half the listings on the site are plain APIs, not MCP servers. They need a second kind of call in
   the gateway (same address check, same limits) driven by the listing's OpenAPI file.
-- **Tasks with a right answer.** `explore` measures whether a tool can be called. Task success
-  needs tasks a category shares and an answer the harness can check without a model's opinion.
+- **Tasks with a right answer, the rest.** Package `same` has 14 questions, all of them one call. A job of
+  several steps, and one that changes something, still have none. And what a wrong answer costs a listing is to
+  be decided on the site.
 - **Servers that run on the caller's machine** (stdio). Running a vendor's package is
   a different risk from calling a vendor's server, and needs a cell of its own kind, with a
   network. Not before the rest has run for a while.

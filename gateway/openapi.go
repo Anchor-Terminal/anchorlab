@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Anchor-Terminal/anchorlab/answer"
 	"github.com/Anchor-Terminal/anchorlab/yaml"
 )
 
@@ -591,6 +592,8 @@ func (s *Session) callAPI(ctx context.Context, c Call, name string, args map[str
 			return fail("auth", fmt.Sprintf("HTTP %d with the key we were given: %s", code, Short(text, 400)))
 		}
 		return fail("auth", fmt.Sprintf("HTTP %d: the API wants a key", code))
+	case code == 402:
+		return fail("pay", "HTTP 402: the API wants to be paid")
 	case code == 429 || code >= 500:
 		// the API is busy or broken, which no better argument would change: it isn't the
 		// program's error to fix (tool_error), and gBench counts a 429 as the server's too
@@ -602,6 +605,9 @@ func (s *Session) callAPI(ctx context.Context, c Call, name string, args map[str
 	r := Reply{OK: true, Ms: c.Ms}
 	r.Text, r.Cut = Head(text, s.Limits.MaxText)
 	c.Status, c.Cut, c.Left = "ok", r.Cut > 0, r.Cut
+	if kind := s.kind(text, nil); kind != answer.Real {
+		return fail(refusals[kind], "the call went through, and what came back isn't an answer: "+Short(text, 2000))
+	}
 	if len(body) <= s.Limits.MaxText && json.Valid(body) {
 		r.Data = body
 	}

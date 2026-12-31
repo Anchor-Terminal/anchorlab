@@ -134,3 +134,28 @@ func TestCheck(t *testing.T) {
 		t.Error("a check wrote a result, which the site scores")
 	}
 }
+
+// Every call wanted paying for: a finding about the server, as a key is, and the result says which.
+func TestTallyWantsPay(t *testing.T) {
+	tools := []gateway.Tool{{Name: "a"}, {Name: "b"}}
+	for _, c := range []struct {
+		statuses               []string
+		status, outcome, wants string
+	}{
+		{[]string{"pay", "pay"}, "auth", "none", "pay"},
+		{[]string{"auth", "pay"}, "auth", "none", "pay"},
+		{[]string{"auth", "auth"}, "auth", "none", ""},
+		{[]string{"pay", "ok"}, "ok", "partial", ""},
+		{[]string{"pay", "tool_error"}, "ok", "failure", ""},
+	} {
+		r := journal.Result{Status: "ok"}
+		var calls []gateway.Call
+		for i, s := range c.statuses {
+			calls = append(calls, gateway.Call{Tool: tools[i].Name, Status: s, Ms: 10})
+		}
+		tally(&r, tools, calls)
+		if r.Status != c.status || r.Outcome != c.outcome || r.Wants != c.wants {
+			t.Errorf("%v: %s, %s, wants %q; want %s, %s, %q", c.statuses, r.Status, r.Outcome, r.Wants, c.status, c.outcome, c.wants)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -81,12 +82,12 @@ func TestDailyRound(t *testing.T) {
 	}
 
 	// a list that takes longer than -daily: the next round starts as soon as this one is done
-	list = servers(3000) // 11 hours 40 minutes
+	list = servers(1600) // 6 hours 13 minutes
 	from := now
 	idle := time.Duration(0)
-	for now.Before(from.Add(48 * time.Hour)) {
+	for now.Before(from.Add(20 * time.Hour)) {
 		w := d.step(context.Background(), list)
-		if now.Sub(from) > 12*time.Hour { // once the longer list has been round
+		if now.Sub(from) > 7*time.Hour { // once the longer list has been round
 			idle = max(idle, w)
 		}
 		now = now.Add(w)
@@ -101,7 +102,7 @@ func TestDailyRound(t *testing.T) {
 func TestDailyRoundHolds(t *testing.T) {
 	d := newDaily(t.TempDir(), 24*time.Hour, newHosts(), agent.Options{})
 	var list []targets.Target
-	for i := range 20 {
+	for i := range 2 * dailyDown {
 		list = append(list, targets.Target{Slug: fmt.Sprintf("s%d", i), URL: fmt.Sprintf("https://h%d.example/mcp", i)})
 	}
 	d.check = func(context.Context, targets.Target) (journal.Check, bool) { return journal.Check{}, false }
@@ -221,5 +222,72 @@ func TestDailyList(t *testing.T) {
 	step(3, 12)
 	if got := strings.Join(events, " "); got != "targets.failed targets.failed targets.made" {
 		t.Errorf("events: %s", got)
+	}
+}
+
+// Several checks go on at once, each server is checked once, no host is asked by two of them, and when
+// our own line is down they all wait.
+func TestDailyRoundAtOnce(t *testing.T) {
+	state := inbox(t)
+	j, err := journal.Open(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f targets.File
+	for i := range 120 { // two to a host
+		f.Targets = append(f.Targets, targets.Target{Slug: fmt.Sprintf("s%d", i), Name: "S", URL: fmt.Sprintf("https://h%d.example/%d", i/2, i)})
+	}
+	if err := writeList(state, targets.File{V: targets.Version, Made: time.Now(), Targets: f.Targets}); err != nil {
+		t.Fatal(err)
+	}
+	d := newDaily(state, dailyEvery, newHosts(), agent.Options{Journal: j})
+	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	defer stop()
+	d.wait = func(ctx context.Context, w time.Duration) { sleep(ctx, min(w, 5*time.Millisecond)) }
+	var mu sync.Mutex
+	on, most, seen := map[string]int{}, 0, map[string]int{}
+	status := "ok"
+	d.check = func(_ context.Context, x targets.Target) (journal.Check, bool) {
+		mu.Lock()
+		on[hostOf(x)]++
+		if on[hostOf(x)] > 1 {
+			t.Errorf("two checks at once of %s", hostOf(x))
+		}
+		seen[x.Slug]++
+		n := 0
+		for _, k := range on {
+			n += k
+		}
+		most = max(most, n)
+		if len(seen) == 120 {
+			stop()
+		}
+		s := status
+		mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+		mu.Lock()
+		on[hostOf(x)]--
+		mu.Unlock()
+		return journal.Check{At: time.Now(), Status: s, Ms: 5}, true
+	}
+	list := filepath.Join(state, "inbox", "targets.json")
+	d.run(ctx, list)
+	for slug, n := range seen {
+		if n != 1 {
+			t.Errorf("%s was checked %d times", slug, n)
+		}
+	}
+	if len(seen) != 120 || most < dailyAtOnce/2 || most > dailyAtOnce {
+		t.Errorf("%d of 120 servers, %d at once at most", len(seen), most)
+	}
+
+	down := newDaily(t.TempDir(), dailyEvery, newHosts(), agent.Options{Journal: j})
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	seen, status = map[string]int{}, "unreachable"
+	down.wait, down.check = d.wait, d.check
+	down.run(ctx, list)
+	if len(seen) < dailyDown || len(seen) > dailyDown+dailyAtOnce {
+		t.Errorf("%d servers were asked while nothing could be reached", len(seen))
 	}
 }

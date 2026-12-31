@@ -62,7 +62,11 @@ type Options struct {
 	// Locked says a server has answered every test so far with "you need a key", so a few calls with
 	// no model ask whether it still does before a model is (locked.go). nil asks the model every time.
 	Locked func(t targets.Target) bool
-	now    func() time.Time
+	// Past is what the tests so far with this model say about each of a server's tools, called with a
+	// key or without, so the model is asked only about the ones it hasn't settled (known.go). nil asks
+	// it about all of them, as a test somebody asked for does.
+	Past func(t targets.Target, keyed bool) map[string]Past
+	now  func() time.Time
 }
 
 // Run tests one target and returns its results: connect always, explore when the server opened,
@@ -82,6 +86,9 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 	base := journal.Result{Run: run, Slug: t.Slug, Company: t.Company, Started: started, Harness: o.Version}
 
 	sess, tools, keyed, err := o.open(ctx, run, t)
+	if err == nil {
+		sess.ReadAnswers = o.Open == nil // the bench's servers are ours, and say what went wrong as MCP does
+	}
 	base.Key = keyed
 	connect := base
 	connect.Task, connect.Outcome = "connect", "none"
@@ -120,10 +127,23 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 		j.Event(run, "call", map[string]any{"tool": c.Tool, "status": c.Status, "http": c.HTTP, "ms": c.Ms, "reqBytes": c.Req, "respBytes": c.Resp, "dryRun": c.DryRun, "cutChars": c.Left})
 	}
 	failed := ""
+	// the run's calls grow with the server: every tool the lab will call can be tried Attempts
+	// times, unless the run was given a tighter limit than the lab's own on purpose
+	if sess.Limits.MaxCalls >= gateway.DefaultLimits.MaxCalls {
+		sess.Limits.MaxCalls = gateway.CallBudget(callable, o.Attempts)
+	}
+	var k *known
 	if stillLocked(ctx, o, sess, tools, keyed, t) {
 		j.Event(run, "explore.locked", map[string]any{"calls": len(sess.Calls())})
 	} else {
-		failed = o.explore(ctx, run, sess, tools, &ex)
+		k = settle(ctx, o, sess, tools, keyed, t)
+		left := k.remaining(tools, sess.Calls(), o.Attempts)
+		if k != nil {
+			j.Event(run, "explore.known", map[string]any{"calls": len(sess.Calls()), "ask": len(left)})
+		}
+		if len(left) > 0 && !sess.Keyed() {
+			failed = o.explore(ctx, run, sess, tools, k, left, &ex)
+		}
 	}
 	if failed == "" && ctx.Err() == nil {
 		if n := timeMore(ctx, sess, tools); n > 0 {
@@ -131,6 +151,7 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 		}
 	}
 	tally(&ex, tools, sess.Calls())
+	k.mark(&ex)
 	ex.Ended = o.now().UTC()
 	ex.WallMs = ex.Ended.Sub(ex.Started).Milliseconds()
 	if failed != "" && ex.Outcome != "success" {
@@ -148,7 +169,7 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 		}
 	}
 	j.Event(run, "run.end", map[string]any{"outcome": ex.Outcome, "calls": ex.Calls, "errors": ex.Errors, "toolsOk": ex.ToolsOK, "toolsTried": ex.ToolsTried, "turns": ex.Turns, "p50Ms": ex.P50Ms,
-		"modelMs": ex.ModelMs, "promptTokens": ex.PromptTokens, "outputTokens": ex.OutputTokens, "cellMs": ex.CellMs, "wallMs": ex.WallMs, "unfit": unfit})
+		"modelMs": ex.ModelMs, "promptTokens": ex.PromptTokens, "outputTokens": ex.OutputTokens, "cellMs": ex.CellMs, "wallMs": ex.WallMs, "unfit": unfit, "kept": ex.Kept, "left": ex.Left})
 	j.Result(ex)
 	if ctx.Err() == nil && o.Open == nil {
 		// what worked, for the daily round to try again (check.go)
@@ -213,7 +234,7 @@ func (o Options) open(ctx context.Context, run string, t targets.Target) (sess *
 func openStatus(err error) string {
 	var es *gateway.ErrStatus
 	if errors.As(err, &es) {
-		if s := map[string]string{"auth": "auth", "unreachable": "unreachable", "timeout": "unreachable", "incomplete": "unreachable", "refused": "refused"}[es.Status]; s != "" {
+		if s := map[string]string{"auth": "auth", "pay": "auth", "unreachable": "unreachable", "timeout": "unreachable", "incomplete": "unreachable", "refused": "refused"}[es.Status]; s != "" {
 			return s
 		}
 	}
@@ -270,7 +291,7 @@ func tally(r *journal.Result, tools []gateway.Tool, calls []gateway.Call) {
 	}
 	by := map[string]*acc{}
 	var all, worked []int // every call the server was sent, and the ones that answered without an error
-	auths := 0
+	auths, pays := 0, 0
 	for _, c := range calls {
 		if c.Tool == "" {
 			continue
@@ -297,8 +318,11 @@ func tally(r *journal.Result, tools []gateway.Tool, calls []gateway.Call) {
 		} else {
 			a.errs++
 			r.Errors++
-			if c.Status == "auth" {
+			switch c.Status {
+			case "auth":
 				auths++
+			case "pay":
+				pays++
 			}
 		}
 		if c.Ms > 0 {
@@ -348,8 +372,12 @@ func tally(r *journal.Result, tools []gateway.Tool, calls []gateway.Call) {
 	// every call the server was sent came back "you need a key": the server lists its tools to
 	// anyone and runs them for no one without an account. That's a finding about the server, not a
 	// model failing, so it's status auth with nothing callable rather than a failure.
-	if r.Calls > 0 && auths == r.Calls {
+	// A server that wants to be paid for every call is the same finding, and says which it was.
+	if r.Calls > 0 && auths+pays == r.Calls {
 		r.Status, r.Outcome = "auth", "none"
+		if pays > 0 {
+			r.Wants = "pay"
+		}
 	}
 }
 
@@ -381,27 +409,16 @@ func subject(sess *gateway.Session) string {
 // explore runs the model's turns. It fills the counts only the loop knows (turns, builds), and
 // says what failed under it when the box did: "model" for the model's server (brain.Down), "cell"
 // for a cell, "" when the model finished or ran out of replies or calls.
-func (o Options) explore(ctx context.Context, run string, sess *gateway.Session, tools []gateway.Tool, r *journal.Result) string {
+func (o Options) explore(ctx context.Context, run string, sess *gateway.Session, tools []gateway.Tool, k *known, left []string, r *journal.Result) string {
 	j := o.Journal
-	// the run's calls grow with the server: every tool the lab will call can be tried Attempts
-	// times, unless the run was given a tighter limit than the lab's own on purpose
-	if sess.Limits.MaxCalls >= gateway.DefaultLimits.MaxCalls {
-		callable := 0
-		for _, t := range tools {
-			if ok, _ := gateway.Callable(t); ok {
-				callable++
-			}
-		}
-		sess.Limits.MaxCalls = gateway.CallBudget(callable, o.Attempts)
-	}
-	list := newListing(tools)
+	list := newListing(k.shown(tools), k)
 	turns := list.turns(o.MaxTurns)
 	if list.batches > 1 {
 		j.Event(run, "explore.batches", map[string]any{"batches": list.batches, "first": len(list.first), "turns": turns})
 	}
 	msgs := []brain.Message{
 		{Role: "system", Content: fmt.Sprintf(system, subject(sess), o.Attempts, cell.SDK())},
-		{Role: "user", Content: list.intro() + "\nWrite the first program."},
+		{Role: "user", Content: list.intro() + k.note(tools, left) + "\nWrite the first program."},
 	}
 	for turn := 1; turn <= turns && ctx.Err() == nil; turn++ {
 		start := time.Now()
@@ -471,7 +488,7 @@ func (o Options) explore(ctx context.Context, run string, sess *gateway.Session,
 		j.Artifact(run, fmt.Sprintf("output-%d.txt", turn), []byte(res.BuildErr+res.Stdout+"\n--- stderr ---\n"+res.Stderr))
 		j.Event(run, "program", map[string]any{"turn": turn, "built": res.Built, "buildMs": res.BuildMs, "exit": res.Exit, "signal": res.Signal, "timedOut": res.TimedOut, "runMs": res.RunMs, "calls": res.Calls, "stdoutBytes": len(res.Stdout), "truncated": res.Truncated})
 
-		left := remaining(tools, sess.Calls(), o.Attempts)
+		left := k.remaining(tools, sess.Calls(), o.Attempts)
 		used := 0
 		for _, c := range sess.Calls() {
 			if answered(c.Status) {
@@ -521,8 +538,9 @@ func (o Options) explore(ctx context.Context, run string, sess *gateway.Session,
 	return ""
 }
 
-// remaining is the callable tools that haven't answered without an error and still have tries left.
-func remaining(tools []gateway.Tool, calls []gateway.Call, attempts int) []string {
+// remaining is the callable tools the model is still to work on: no answer without an error yet, and
+// tries left. The calls made before the model was asked aren't its tries.
+func (k *known) remaining(tools []gateway.Tool, calls []gateway.Call, attempts int) []string {
 	ok, tried := map[string]bool{}, map[string]int{}
 	for _, c := range calls {
 		if !answered(c.Status) {
@@ -535,7 +553,11 @@ func remaining(tools []gateway.Tool, calls []gateway.Call, attempts int) []strin
 	}
 	var left []string
 	for _, t := range tools {
-		if can, _ := gateway.Callable(t); can && !ok[t.Name] && tried[t.Name] < attempts {
+		n := tried[t.Name]
+		if k != nil {
+			n -= k.tried[t.Name]
+		}
+		if can, _ := gateway.Callable(t); can && !ok[t.Name] && n < attempts && k.is(t.Name) != journal.HeldLeft {
 			left = append(left, t.Name)
 		}
 	}
@@ -563,12 +585,13 @@ type listing struct {
 	later   map[string]bool // callable, and described after it, a batch at a time
 	seen    map[string]bool // of those, the ones described so far
 	open    map[string]bool // and the ones the latest message describes
+	kept    map[string]bool // on a list that takes several messages, the ones that have answered already
 	asked   []string        // not described yet, and called by a program: described next
 	batches int             // messages it takes to describe every callable tool once
 }
 
-func newListing(tools []gateway.Tool) *listing {
-	l := &listing{tools: tools, by: map[string]gateway.Tool{}, first: map[string]bool{}, later: map[string]bool{}, seen: map[string]bool{}, open: map[string]bool{}, batches: 1}
+func newListing(tools []gateway.Tool, k *known) *listing {
+	l := &listing{tools: tools, by: map[string]gateway.Tool{}, first: map[string]bool{}, later: map[string]bool{}, seen: map[string]bool{}, open: map[string]bool{}, kept: map[string]bool{}, batches: 1}
 	size := 0
 	for _, t := range tools {
 		l.by[t.Name] = t
@@ -585,6 +608,10 @@ func newListing(tools []gateway.Tool) *listing {
 	n, chars := 0, 0
 	for _, t := range tools {
 		if ok, _ := gateway.Callable(t); !ok {
+			continue
+		}
+		if k.is(t.Name) == journal.HeldKept {
+			l.kept[t.Name] = true // it has answered: known.note names it, with what worked
 			continue
 		}
 		d := len(block(t))
@@ -656,11 +683,12 @@ func (l *listing) intro() string {
 		switch {
 		case l.later[t.Name]:
 			wait = append(wait, named(t.Name))
+		case l.kept[t.Name]:
 		case !l.first[t.Name]:
 			never = append(never, named(t.Name))
 		}
 	}
-	fmt.Fprintf(&b, "The server lists %d tools: %d the lab will call, and %d it won't, which are only named.", len(l.tools), len(l.first)+len(l.later), len(never))
+	fmt.Fprintf(&b, "The server lists %d tools: %d the lab will call, and %d it won't, which are only named.", len(l.tools), len(l.first)+len(l.later)+len(l.kept), len(never))
 	if len(wait) > 0 {
 		fmt.Fprintf(&b, " That's more than one message holds, so the ones to call are described to you a batch at a time: the first %d here, and the others in the messages that follow your programs. Call a tool only once it has been described to you.", len(l.first))
 	}

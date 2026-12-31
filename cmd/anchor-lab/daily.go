@@ -15,15 +15,16 @@ import (
 // The daily round: every MCP server and plain API on the list is opened, with no model, and the calls
 // that worked in its last explore are made again (DESIGN.md, "Every server, every day"). It runs beside
 // the model's work and through a pause, which is for the heat of the GPU and this doesn't use it. The
-// checks go one after another, and when the list is done the next round starts (DESIGN.md, "Round after
-// round, and timed"), except that no server is checked again sooner than -daily says.
+// checks go dailyAtOnce at a time, each of another host, and when the list is done the next round starts
+// (DESIGN.md, "Round after round, and timed"), except that no server is checked again sooner than -daily says.
 const (
-	dailyEvery = 6 * time.Hour    // the least between two checks of one server: they're other people's
-	dailyLeast = 2 * time.Second  // between two checks
-	dailyDown  = 8                // servers in a row that couldn't be reached, which says it's our line
-	dailyHold  = 10 * time.Minute // and how long to wait then
-	dailyList  = 20 * time.Hour   // how old the list of servers gets before the round makes a new one
-	dailyRetry = time.Hour        // between two tries at that
+	dailyEvery  = 6 * time.Hour    // the least between two checks of one server: they're other people's
+	dailyAtOnce = 12               // checks at once: they're waiting for other people's servers, not for this machine
+	dailyLeast  = 2 * time.Second  // between two checks of one of those
+	dailyDown   = 20               // servers in a row that couldn't be reached, which says it's our line
+	dailyHold   = 10 * time.Minute // and how long to wait then
+	dailyList   = 20 * time.Hour   // how old the list of servers gets before the round makes a new one
+	dailyRetry  = time.Hour        // between two tries at that
 )
 
 // hosts keeps the round and the model's tests off the same host at the same time.
@@ -42,6 +43,13 @@ func (h *hosts) take(host string) bool {
 	}
 	h.in[host] = true
 	return true
+}
+
+// busy says whether a host is in use.
+func (h *hosts) busy(host string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.in[host]
 }
 
 func (h *hosts) give(host string) {
@@ -79,6 +87,7 @@ type daily struct {
 	mu   sync.Mutex
 	last map[string]journal.Check
 	down int
+	held time.Time // no check before this: our line was down
 	// rounds are the latest rounds, the one that's going last
 	rounds []journal.Round
 }
@@ -97,7 +106,8 @@ func (d *daily) latest(slug string) journal.Check {
 	return d.last[slug]
 }
 
-// next is the server that has waited longest, passing over hosts in use, and when it's due.
+// next is the server that has waited longest, passing over hosts in use, and when it's due. One that's due
+// now has its host taken, so nobody else is given it.
 func (d *daily) next(list []targets.Target) (t targets.Target, due time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -115,6 +125,11 @@ func (d *daily) next(list []targets.Target) (t targets.Target, due time.Time) {
 	}
 	if !due.IsZero() {
 		due = due.Add(d.every)
+	}
+	if now := d.now(); d.held.After(now) {
+		return t, d.held
+	} else if !due.After(now) {
+		d.hosts.in[hostOf(t)] = true
 	}
 	return t, due
 }
@@ -151,12 +166,8 @@ func (d *daily) step(ctx context.Context, list []targets.Target) time.Duration {
 	if wait := due.Sub(start); wait > 0 {
 		return min(wait, time.Minute)
 	}
-	host := hostOf(t)
-	if !d.hosts.take(host) {
-		return dailyLeast
-	}
+	defer d.hosts.give(hostOf(t)) // once the check is kept, or another lane would find the server still due
 	c, ok := d.check(ctx, t)
-	d.hosts.give(host)
 	if !ok {
 		return dailyLeast
 	}
@@ -177,6 +188,9 @@ func (d *daily) step(ctx context.Context, list []targets.Target) time.Duration {
 		d.down = 0
 	}
 	down := d.down >= dailyDown
+	if down {
+		d.down, d.held = 0, d.now().Add(dailyHold) // the others wait too, and then it's found out again
+	}
 	d.mu.Unlock()
 	if down {
 		return dailyHold
@@ -218,11 +232,25 @@ func (d *daily) refresh(ctx context.Context, had targets.File) {
 	}
 }
 
-// run goes round until the harness stops.
+// run goes round until the harness stops, with several checks at once.
 func (d *daily) run(ctx context.Context, list string) {
+	var wg sync.WaitGroup
+	for i := range dailyAtOnce {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d.wait(ctx, time.Duration(i)*dailyLeast/dailyAtOnce)
+			d.checks(ctx, list, i == 0)
+		}()
+	}
+	wg.Wait()
+}
+
+// checks makes one check after another. One of the several keeps the list of servers fresh.
+func (d *daily) checks(ctx context.Context, list string, fresh bool) {
 	for ctx.Err() == nil {
 		f, _, err := targets.Load(list)
-		if err == nil {
+		if err == nil && fresh {
 			d.refresh(ctx, f)
 		}
 		if err != nil {

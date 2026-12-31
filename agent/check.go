@@ -10,32 +10,78 @@ import (
 
 	"github.com/Anchor-Terminal/anchorlab/gateway"
 	"github.com/Anchor-Terminal/anchorlab/journal"
+	"github.com/Anchor-Terminal/anchorlab/same"
 	"github.com/Anchor-Terminal/anchorlab/targets"
 )
 
 const (
 	checkTools = 40              // calls one check repeats at most
+	triedTools = 200             // tools with no answer whose last call is kept
 	checkArgs  = 8 << 10         // bytes of arguments kept for one tool
 	checkLimit = 3 * time.Minute // one check, everything included
 	checkAgain = 2 * time.Second // before a call that failed is tried once more
 )
 
 // works is what an explore got to answer: for each tool that changes nothing, the arguments of its
-// first call that worked. Never a change tool, not even in its dry run.
+// first call that worked. A change tool's dry run is kept apart, and so is the last call of a tool that
+// never answered: the daily round makes neither, and the next test does (known.go).
 func works(url string, tools []gateway.Tool, calls []gateway.Call, at time.Time) journal.Works {
-	w := journal.Works{URL: url, Made: at, Tools: map[string]json.RawMessage{}, List: fingerprint(tools)}
-	reads := readOnly(tools)
+	w := journal.Works{URL: url, Made: at, Tools: map[string]json.RawMessage{}, List: fingerprint(tools),
+		Dry: map[string]json.RawMessage{}, Tried: map[string]json.RawMessage{}}
+	reads, dry := readOnly(tools), map[string]bool{}
+	for _, t := range tools {
+		if ok, _ := gateway.Callable(t); ok {
+			dry[t.Name] = !reads[t.Name]
+		}
+	}
 	for _, c := range calls {
-		if c.Status != "ok" || !reads[c.Tool] || w.Tools[c.Tool] != nil || len(w.Tools) >= checkTools || len(c.Args) > checkArgs {
+		_, may := dry[c.Tool]
+		if !may || len(c.Args) > checkArgs {
 			continue
 		}
 		args := c.Args
 		if len(args) == 0 {
 			args = json.RawMessage(`{}`)
 		}
-		w.Tools[c.Tool] = args
+		to := w.Tools
+		if dry[c.Tool] {
+			to = w.Dry
+		}
+		switch {
+		case c.Status == "ok" && to[c.Tool] == nil && len(to) < checkTools:
+			to[c.Tool] = args
+		case c.Status != "ok" && gateway.Sent(c.Status) && (w.Tried[c.Tool] != nil || len(w.Tried) < triedTools):
+			w.Tried[c.Tool] = args // the last one stays
+		}
+	}
+	for name := range w.Tried {
+		if w.Tools[name] != nil || w.Dry[name] != nil {
+			delete(w.Tried, name)
+		}
 	}
 	return w
+}
+
+// Open connects to one server as a check does, with the key we were given for it when there's one.
+func Open(ctx context.Context, o Options, t targets.Target) (*gateway.Session, []gateway.Tool, error) {
+	sess, tools, _, err := o.open(ctx, "", t)
+	return sess, tools, err
+}
+
+// keepList keeps the tools a server lists that the lab may call for real, for finding the ones that can
+// be asked the same question (package same).
+func keepList(o Options, slug, url string, tools []gateway.Tool) {
+	reads := readOnly(tools)
+	l := same.Listed{URL: url, List: fingerprint(tools), Tools: []gateway.Tool{}}
+	for _, t := range tools {
+		if reads[t.Name] {
+			t.Description, t.InputSchema = gateway.Short(t.Description, 1000), gateway.Slim(t.InputSchema)
+			l.Tools = append(l.Tools, t)
+		}
+	}
+	if err := same.In(o.Journal.Dir()).SaveList(slug, l); err != nil {
+		o.Journal.Event("", "list.failed", map[string]any{"slug": slug})
+	}
 }
 
 // readOnly is the tools the lab may call for real.
@@ -82,7 +128,9 @@ func Check(ctx context.Context, o Options, t targets.Target) (c journal.Check, o
 		c = journal.Check{At: time.Now().UTC(), Status: openStatus(err)}
 	} else {
 		defer sess.Close()
+		sess.ReadAnswers = true
 		c = journal.Check{Status: "ok", Tools: len(tools)}
+		keepList(o, t.Slug, sess.URL, tools)
 		if w, had := o.Journal.LoadWorks(t.Slug, sess.URL); had { // for an API, the address its description gives
 			c.Changed = w.List != fingerprint(tools)
 			repeat(run, sess, w, readOnly(tools), &c)

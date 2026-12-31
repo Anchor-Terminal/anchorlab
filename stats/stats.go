@@ -78,8 +78,11 @@ type Stats struct {
 	Queue []Queued `json:"queue"`
 	Today Today    `json:"today"`
 	// Daily is how far the daily round has got, nil on a box that hasn't made a check
-	Daily   *Daily `json:"daily,omitempty"`
-	Results int    `json:"results"` // lines in results.ndjson
+	Daily *Daily `json:"daily,omitempty"`
+	// Same is how the tools that do one job answered the same question, by question (package same), empty
+	// on a box that hasn't asked one
+	Same    []SameQuestion `json:"same,omitempty"`
+	Results int            `json:"results"` // lines in results.ndjson
 	// Box is the box's public key, which the admin's browser seals a server's key to (package seal)
 	Box *Box `json:"box,omitempty"`
 	// Keys are the sealed keys waiting in the inbox: which listing, which box key, since when.
@@ -341,6 +344,7 @@ func Collect(c Config) Stats {
 	if f, _, err := targets.Load(filepath.Join(c.State, "inbox", "targets.json")); err == nil {
 		s.Targets = len(f.Targets)
 		s.Daily = dailyRound(c.State, f.Targets, t)
+		s.Same = sameQuestions(c.State, t)
 	}
 	finished := results(c.State, t, &s)
 	// an evaluation can run for days: the days before today, oldest first, for what the harness

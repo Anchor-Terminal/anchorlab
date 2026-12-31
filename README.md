@@ -308,6 +308,28 @@ keeps none of it.
 (`anchor-lab-evals/1`, `stats/evals.go`): numbers, the model's name and the set's own task ids.
 `GET /v1/evals/hard` answers the same way with the hard set's scores.
 
+## The same question to every tool
+
+Tools that do the same job should give the same answer, and the lab checks. A question such as "how many
+kilometres is 26.2 miles?" goes to every tool on the list that can take it, at the same moment, and the harness
+says which were right (package `same`):
+
+```
+anchor-lab same              # every question, and how often each tool was right over the last 30 days
+anchor-lab same -q currency  # one, with what each said in its latest round
+```
+
+The right answer is worked out by the harness, looked up by it, or what three tools or more from separate
+companies agree on. Never a model's opinion. The model's part is a recipe for each tool, made once: how to call it, and
+where in what it answers to look. After that a round is calls and arithmetic, every six hours.
+
+**Adding a question** is an entry in `same/questions.go`: what to ask, how to draw its input, and where its right
+answer comes from. It needs three tools or more on the list that can answer it, an answer that's the same
+whoever is asked, and inputs drawn afresh each round, since anybody can read the file. `go test ./same` checks it's
+whole.
+
+`-same=false` on `anchor-lab run` turns it off.
+
 ## The judge
 
 The site asks the box one more thing: may a picture a person uploaded go on a public page? `POST
@@ -821,6 +843,7 @@ scripts find our settings without anything about our machines being written into
 /var/lib/anchor-lab/eval.ndjson           every model's evaluation score
 /var/lib/anchor-lab/eval-hard.ndjson      the hard set's scores, apart from the Lab scores
 /var/lib/anchor-lab/eval/                 the evaluation's own events and runs, kept apart
+/var/lib/anchor-lab/same/                 the same question to every tool: the rounds (rounds.ndjson), and the recipes and tool lists, which stay here
 ```
 
 A line of `results.ndjson` (format `anchor-lab-result/1`, `journal/journal.go`), with made-up

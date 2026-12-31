@@ -10,6 +10,7 @@ import (
 
 	"github.com/Anchor-Terminal/anchorlab/gateway"
 	"github.com/Anchor-Terminal/anchorlab/journal"
+	"github.com/Anchor-Terminal/anchorlab/same"
 	"github.com/Anchor-Terminal/anchorlab/targets"
 )
 
@@ -36,6 +37,28 @@ func works(url string, tools []gateway.Tool, calls []gateway.Call, at time.Time)
 		w.Tools[c.Tool] = args
 	}
 	return w
+}
+
+// Open connects to one server as a check does, with the key we were given for it when there's one.
+func Open(ctx context.Context, o Options, t targets.Target) (*gateway.Session, []gateway.Tool, error) {
+	sess, tools, _, err := o.open(ctx, "", t)
+	return sess, tools, err
+}
+
+// keepList keeps the tools a server lists that the lab may call for real, for finding the ones that can
+// be asked the same question (package same).
+func keepList(o Options, slug, url string, tools []gateway.Tool) {
+	reads := readOnly(tools)
+	l := same.Listed{URL: url, List: fingerprint(tools), Tools: []gateway.Tool{}}
+	for _, t := range tools {
+		if reads[t.Name] {
+			t.Description, t.InputSchema = gateway.Short(t.Description, 1000), gateway.Slim(t.InputSchema)
+			l.Tools = append(l.Tools, t)
+		}
+	}
+	if err := same.In(o.Journal.Dir()).SaveList(slug, l); err != nil {
+		o.Journal.Event("", "list.failed", map[string]any{"slug": slug})
+	}
 }
 
 // readOnly is the tools the lab may call for real.
@@ -84,6 +107,7 @@ func Check(ctx context.Context, o Options, t targets.Target) (c journal.Check, o
 		defer sess.Close()
 		sess.ReadAnswers = true
 		c = journal.Check{Status: "ok", Tools: len(tools)}
+		keepList(o, t.Slug, sess.URL, tools)
 		if w, had := o.Journal.LoadWorks(t.Slug, sess.URL); had { // for an API, the address its description gives
 			c.Changed = w.List != fingerprint(tools)
 			repeat(run, sess, w, readOnly(tools), &c)

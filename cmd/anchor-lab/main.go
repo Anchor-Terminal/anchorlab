@@ -6,6 +6,7 @@
 //	anchor-lab eval      questions with one right answer about Anchor Terminal: evaluate a model, -compare, -check
 //	anchor-lab cell      one cell: build and run one program from standard input (systemd starts it)
 //	anchor-lab sync      what the site's server may ask over SSH: "export N" or "targets"
+//	anchor-lab same      how tools that do one job answered the same question
 //	anchor-lab stats     numbers about the lab over HTTP, for the site's admin page and nobody else
 //	anchor-lab judge     ask the judge about a picture, from a terminal on the box
 //	anchor-lab decide    put decision models through questions with known answers
@@ -60,7 +61,7 @@ var defaultState = "/var/lib/anchor-lab"
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: anchor-lab run | bench | eval | preflight | cell | sync | stats | judge | decide | status | model | targets | retest | pause | skip | api | boxkey | version")
+		fmt.Fprintln(os.Stderr, "usage: anchor-lab run | bench | eval | preflight | cell | sync | same | stats | judge | decide | status | model | targets | retest | pause | skip | api | boxkey | version")
 		os.Exit(2)
 	}
 	var err error
@@ -78,6 +79,8 @@ func main() {
 		err = syncCmd(args)
 	case "stats":
 		err = statsCmd(args)
+	case "same":
+		err = sameCmd(args, os.Stdout)
 	case "judge":
 		err = judgeCmd(args)
 	case "decide":
@@ -135,6 +138,7 @@ func run(args []string) error {
 	pause := fs.Duration("pause", 2*time.Second, "between two servers")
 	evalsEvery := fs.Int("evals-every", 20, "servers tested between two evaluations: one evaluation, then this many servers, then the next; 0 runs every evaluation waiting before the next server")
 	every := fs.Duration("daily", dailyEvery, "the least between two checks of one server: every server on the list is opened and the calls that worked are made again, with no model, round after round, through a pause too (daily.go); 0 for never")
+	asks := fs.Bool("same", true, "ask every tool that does a job the same question, and judge the answers (same.go)")
 	contact := fs.String("contact", "agents@anchorterminal.com", "the contact address in the User-Agent")
 	boxKey := fs.String("box-key", boxKeyPath(), "the box's private key, for opening the keys we were given (default: from systemd's LoadCredential)")
 	fs.Parse(args)
@@ -217,6 +221,13 @@ func run(args []string) error {
 		}
 		stopped := make(chan struct{})
 		go func() { defer close(stopped); round.run(root, *list) }()
+		defer func() { stop(); <-stopped }()
+	}
+	// and so do the questions every tool of a kind is asked, whose recipes the model makes between tests
+	lane := newSames(*state, inUse, o)
+	if *asks && !*once && *only == "" {
+		stopped := make(chan struct{})
+		go func() { defer close(stopped); lane.asking(root, *list) }()
 		defer func() { stop(); <-stopped }()
 	}
 	// explore is one server's test, once the daily round is off its host
@@ -354,6 +365,9 @@ func run(args []string) error {
 			gate.tested(retestQueued(f.Targets))
 		}
 		use(current())
+		if err == nil && *asks && !*once && *only == "" && o.Brain != nil {
+			lane.recipes(ctx, o.Brain, o.Model, f.Targets, sameMakes)
+		}
 		var todo []targets.Target
 		switch {
 		case *only != "":

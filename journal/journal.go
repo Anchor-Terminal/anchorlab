@@ -133,6 +133,9 @@ func Open(dir string) (*Journal, error) {
 	return &Journal{dir: dir, now: time.Now}, nil
 }
 
+// Dir is the folder it writes in, the lab's state.
+func (j *Journal) Dir() string { return j.dir }
+
 // Event appends one event to today's file and syncs it, so the file is what happened even if the
 // box loses power on the next line. fields is copied into the line beside t, seq, run and ev.
 func (j *Journal) Event(run, ev string, fields map[string]any) {

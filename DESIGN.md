@@ -89,6 +89,41 @@ small, they use the standard library only, and they treat everything above as da
   status, `auth`; after two of them with nothing that worked, the gateway stops sending that server
   calls for the run and tells the program why; and a run where every call came back that way has
   status `auth` and outcome `none`, not `failure`.
+- **The same question to every tool that does a job (31 December 2026).** Vlad: "look a bit more at the tools
+  and apis we are testing and fure out if similar tools give similar answers, we need do have a way to judge the
+  answer too". A test finds out whether a tool can be called. A converter that turns 100 euros into the wrong
+  dollars answers every call. So package `same` has questions several tools can take, and says who was right.
+  - *Where the right answer comes from,* never a model: worked out by a few lines of Go (miles in kilometres, the
+    time in Lima, the date of Easter Monday), looked up by the harness (a domain's mail servers), or agreed by three
+    tools or more from separate companies who are over half of all that answered. Where it's none of
+    those, the round is `open` and nobody was wrong: two CVE lists gave a flaw 9.1 that night and a third 9.8.
+  - *The model writes a recipe, once a tool* (`same.Make`): how it's called for this question, and where in what
+    it answers the answer is, picked from a list of every place in the JSON. It's tried on two different inputs
+    before it's kept. From then on a round is calls and arithmetic, so it costs the GPU nothing.
+  - *This repository is public, and the questions with it.* Every round draws new inputs: a number from
+    thousands, a day from three years, a domain from a list. A server can't have the answer ready, and one that
+    answers a converter's every call rightly to pass is a converter that works.
+  - *A recipe reads and can't mend.* It can say where a value is and move its decimal point (cents, a
+    percentage), and nothing else, so a wrong answer can't be written right. When what it read isn't
+    right, the model is asked to look again and isn't told what right is.
+  - *Wrong is said twice before it stands.* A tool that's out in three rounds running has its recipe made
+    again, by a conversation that knows nothing of the first. The mistake may be ours.
+  - *Every six hours a question,* one call a tool, all of them at the same moment (`sameEvery`, `sameAtOnce`). A
+    price that moves is then the same price for everybody.
+  - *It moves no grade.* It isn't in `results.ndjson`. The rounds are in `same/rounds.ndjson`, numbers and
+    fixed words, and the stats carry the latest and the last 30 days (`same`). `anchor-lab same` prints them.
+    What a wrong answer should cost a listing is the site's to decide, once there are some weeks of them.
+  - *Tried on real servers the same night,* with a person in the model's place: 14 questions, about 70 tools, 69
+    seconds a round. Nearly all agreed. One converter was right for pounds and kroner and 5.7% out for dollars, which one
+    question wouldn't have found and three rounds did. One reader of web pages left out the end of a long one.
+  - *And a small model can write the recipes.* A 4B model, far smaller than anything the lab uses, was given 18
+    of those pairs of a question and a server with the real prompts. It wrote 13 recipes and said there was no tool for
+    the job five times, one of which was right and four of which we'd have expected a recipe from. All 13 read the
+    right answer from the real tools, or the one the others gave. A miss costs a tool its place in
+    the round for a while, and no tool a wrong mark.
+  - *Rejected:* asking a model whether an answer is right. It would be one opinion about another's, and
+    a server could talk to it.
+  - *Rejected:* one long list of fixed questions and answers. They'd be in this repository.
 - **A refusal marked as an answer isn't one (31 December 2026).** Vlad: "we need do have a way to judge the
   answer too". A call counted as answered when it came back without an error, by the server's own marking.
   Read on 31 December from 1,199 such answers of about 520 servers on the list, 29 were refusals: a demand
@@ -1793,6 +1828,10 @@ real run, because the page should be shaped by what the results look like.
 | Rounds kept, and in the stats; the slowest checks named there | 120, 8; 10 | `keepRounds`, `roundsShown`, `slowestChecks` |
 | Calls a check makes again, and the arguments kept for one | 40, 8 KB | `checkTools`, `checkArgs` in `agent/check.go` |
 | How old the list of servers gets before the round makes a new one | 20 h | `dailyList` |
+| The same question: between two rounds of one, servers asked at once, servers for one at most | 6 h, 16, 40 | `sameEvery`, `sameAtOnce`, `sameServers` |
+| Recipes made between two tests; replies and calls for one | 3; 8, 5 | `sameMakes`; `makeTurns`, `makeCalls` |
+| Rounds a recipe is out or reads nothing before it's made again, and before a server that can't be asked is looked at again | 3, 30 days | `sameTrouble`, `sameAgain` |
+| Tools that have to agree, from separate companies | 3, and over half | `quorum` in `same/same.go` |
 | With nothing due, a server is tested early once its last test is | 20 h old | `againIdle` |
 | Targets from the listings alone, 14 November 2026 | 61 | `anchor-lab targets -data data` |
 | Bench cases: callable, traps, servers | 43, 7, 5 | `bench/cases.go`, version `anchor-lab-bench/1` |
@@ -2021,8 +2060,9 @@ real run, because the page should be shaped by what the results look like.
   harness that keeps the new scores is installed.
 - **HTTP APIs.** Over half the listings on the site are plain APIs, not MCP servers. They need a second kind of call in
   the gateway (same address check, same limits) driven by the listing's OpenAPI file.
-- **Tasks with a right answer.** `explore` measures whether a tool can be called. Task success
-  needs tasks a category shares and an answer the harness can check without a model's opinion.
+- **Tasks with a right answer, the rest.** Package `same` has 14 questions, all of them one call. A job of
+  several steps, and one that changes something, still have none. And what a wrong answer costs a listing is to
+  be decided on the site.
 - **Servers that run on the caller's machine** (stdio). Running a vendor's package is
   a different risk from calling a vendor's server, and needs a cell of its own kind, with a
   network. Not before the rest has run for a while.

@@ -82,6 +82,7 @@ func Check(ctx context.Context, o Options, t targets.Target) (c journal.Check, o
 		c = journal.Check{At: time.Now().UTC(), Status: openStatus(err)}
 	} else {
 		defer sess.Close()
+		sess.ReadAnswers = true
 		c = journal.Check{Status: "ok", Tools: len(tools)}
 		if w, had := o.Journal.LoadWorks(t.Slug, sess.URL); had { // for an API, the address its description gives
 			c.Changed = w.List != fingerprint(tools)

@@ -89,6 +89,27 @@ small, they use the standard library only, and they treat everything above as da
   status, `auth`; after two of them with nothing that worked, the gateway stops sending that server
   calls for the run and tells the program why; and a run where every call came back that way has
   status `auth` and outcome `none`, not `failure`.
+- **A refusal marked as an answer isn't one (31 December 2026).** Vlad: "we need do have a way to judge the
+  answer too". A call counted as answered when it came back without an error, by the server's own marking.
+  Read on 31 December from 1,199 such answers of about 520 servers on the list, 29 were refusals: a demand
+  for payment (14), for a key (9) or an error in the body (6), at 11 servers. One server's every "answer"
+  was a price. The harness reads the body now (package `answer`), and such a call is `pay`, `auth` or
+  `tool_error`, as if the server had said so.
+  - *It's strict,* because a tool about payments or keys has all the same words in its real answers. Only the
+    body's first level counts, or one short line of text, and an error only when the body has nothing else in it: a
+    check of a site that's down has an error in it, and that's what it was asked. What's in doubt
+    is an answer. The test has the real shapes, and the near misses beside them.
+  - *The program is told,* so a call that failed for a missing argument is one the model can mend.
+  - *`pay` is a new status of a call,* for an HTTP 402, JSON-RPC's error 402 (x402 over MCP) and a body that says it. A
+    402 was a plain HTTP error before, so a server that asked for payment on every call came out as a
+    failure where one that wanted a key didn't. Both are now status `auth` with outcome `none`, and
+    `wants` on the result says `pay`. The field is new and changes nothing beside it, so the format stays
+    `anchor-lab-result/1`.
+  - *The daily round reads them too,* so a saved call that only ever got a refusal brings the model back at once.
+  - *The evaluation's calls to Anchor Terminal aren't read this way.* What a model makes of an answer is what's
+    marked there, and no score moves with this.
+  - *What it can't see* is an answer that's wrong, or about something else: one server asked for one
+    address described another. That takes a question whose answer is known.
 - **A server that wants a key costs the model one program, and then none (29 December 2026).** Vlad: "are
   we the most efficent in our tasks, it seems to use a lot of gpu to just get though some basic
   thing,s", then "yeah go for it". Read from the site's results, 297 of the 1,221 tests from 22 to 29

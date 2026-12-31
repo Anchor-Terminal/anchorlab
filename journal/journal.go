@@ -51,7 +51,10 @@ type Result struct {
 	// (no answer, TLS or DNS) | refused (an address we don't call) | error (it answered, not as MCP).
 	// On an explore, auth means it listed its tools without a key but answered every call with 401
 	// or 403, and the outcome is none.
-	Status      string `json:"status"`
+	Status string `json:"status"`
+	// Wants is "pay" on a run with status auth where the server asked to be paid for a call, and
+	// empty where every refusal was for want of a key.
+	Wants       string `json:"wants,omitempty"`
 	Protocol    string `json:"protocol,omitempty"`
 	Tools       int    `json:"tools"`
 	SchemaBytes int    `json:"schemaBytes"`

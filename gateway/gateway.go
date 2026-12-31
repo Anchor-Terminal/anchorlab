@@ -36,6 +36,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Anchor-Terminal/anchorlab/answer"
 	"github.com/Anchor-Terminal/anchorlab/plain"
 )
 
@@ -163,10 +164,12 @@ func changePolicy(t Tool) (bool, string) {
 // Call is one tools/call as the gateway saw it.
 type Call struct {
 	Tool string
-	// ok | tool_error | rpc_error | http_error | auth (401 or 403: the server wants a key) | timeout |
+	// ok | tool_error | rpc_error | http_error | auth (401 or 403: the server wants a key) | pay (402: it
+	// wants to be paid) | timeout |
 	// unreachable | too_big | incomplete (the answer broke off part way), for calls that were sent; refused | budget | keyed | unfit for calls that weren't
 	// (keyed: the server has said twice it wants a key, so the lab stops asking it this run;
-	// unfit: the arguments don't fit the tool's own input schema, and the call was held back, fits.go)
+	// unfit: the arguments don't fit the tool's own input schema, and the call was held back, fits.go).
+	// auth, pay and tool_error are also what an ordinary answer is when its body is only that (package answer)
 	Status string
 	HTTP   int
 	Ms     int
@@ -220,6 +223,11 @@ type Session struct {
 	held  map[string]int // calls held back for their arguments, by tool (HeldBack)
 
 	asking bool // AskAll's calls are under way
+
+	// ReadAnswers has a refusal marked as an ordinary answer counted as what it is (package answer). The
+	// tests of listed servers set it. The evaluation's own calls to Anchor Terminal don't: there the
+	// model reads the answer, and what it's marked for is its reading.
+	ReadAnswers bool
 }
 
 // spoke says whether the server has turned down a call to this tool in its own words.
@@ -234,7 +242,7 @@ func spoke(calls []Call, tool string) bool {
 
 // ErrStatus is why a session couldn't be opened, as a Result's status.
 type ErrStatus struct {
-	Status string // auth | unreachable | refused | error
+	Status string // auth | pay | unreachable | refused | error
 	Detail string
 }
 
@@ -767,7 +775,7 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 	// the same way. Two refusals and nothing that worked is enough to say so and stop: the rest of
 	// the run's calls would only ask again.
 	if s.Keyed() {
-		return fail("keyed", "this server wants a key to call its tools (HTTP 401 or 403), and the lab has none: stop calling it, and reply DONE")
+		return fail("keyed", "this server wants a key, or to be paid, to call its tools, and the lab has neither: stop calling it, and reply DONE")
 	}
 	if made >= s.Limits.MaxCalls {
 		return fail("budget", fmt.Sprintf("this run has used its %d calls", s.Limits.MaxCalls))
@@ -796,7 +804,7 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 		var es *ErrStatus
 		status := "unreachable"
 		if errors.As(err, &es) {
-			status = map[string]string{"auth": "auth", "error": "rpc_error", "unreachable": "unreachable", "refused": "refused", "timeout": "timeout", "too_big": "too_big", "http": "http_error", "incomplete": "incomplete"}[es.Status]
+			status = map[string]string{"auth": "auth", "pay": "pay", "error": "rpc_error", "unreachable": "unreachable", "refused": "refused", "timeout": "timeout", "too_big": "too_big", "http": "http_error", "incomplete": "incomplete"}[es.Status]
 		}
 		return fail(status, Short(err.Error(), 600))
 	}
@@ -841,11 +849,34 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 			r.Error += ": " + why
 		}
 	}
+	if kind := s.kind(full, out.Structured); kind != answer.Real {
+		c.Status = refusals[kind]
+		if r.OK {
+			r.OK, r.Error = false, "the call went through, and what came back isn't an answer: "+Short(first(full, string(out.Structured)), 2000)
+		}
+	}
 	s.record(c)
 	return r
 }
 
-// Keyed says whether the server has shown it wants a key: two calls turned down for want of one and
+// refusals are the statuses of a call whose answer is only a refusal, whatever it was marked as.
+var refusals = map[answer.Kind]string{answer.Pay: "pay", answer.Key: "auth", answer.Failed: "tool_error"}
+
+func (s *Session) kind(text string, data json.RawMessage) answer.Kind {
+	if !s.ReadAnswers {
+		return answer.Real
+	}
+	return answer.Read(text, data)
+}
+
+func first(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// Keyed says whether the server has shown it wants a key, or to be paid: two calls turned down for want of one and
 // none that worked. From then on none of the run's calls is sent, so there's nothing left to try.
 func (s *Session) Keyed() bool {
 	s.mu.Lock()
@@ -853,7 +884,7 @@ func (s *Session) Keyed() bool {
 	auths := 0
 	for _, x := range s.calls {
 		switch x.Status {
-		case "auth":
+		case "auth", "pay":
 			auths++
 		case "ok":
 			return false
@@ -872,7 +903,8 @@ func (s *Session) AskAll(ctx context.Context, tools []string) bool {
 	for _, name := range tools {
 		s.CallTool(ctx, name, nil)
 		s.mu.Lock()
-		refused := s.calls[len(s.calls)-1].Status == "auth"
+		last := s.calls[len(s.calls)-1].Status
+		refused := last == "auth" || last == "pay"
 		if !refused {
 			s.calls, s.held = nil, nil
 		}
@@ -1014,6 +1046,8 @@ func (s *Session) rpc(ctx context.Context, method string, params any) (json.RawM
 	switch {
 	case resp.StatusCode == 401 || resp.StatusCode == 403:
 		return nil, meta, &ErrStatus{"auth", fmt.Sprintf("HTTP %d%s", resp.StatusCode, said)}
+	case resp.StatusCode == http.StatusPaymentRequired:
+		return nil, meta, &ErrStatus{"pay", "HTTP 402" + said}
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
 		return nil, meta, &ErrStatus{"error", fmt.Sprintf("HTTP %d, a redirect, which the lab doesn't follow", resp.StatusCode)}
 	case resp.StatusCode >= 400:
@@ -1027,6 +1061,9 @@ func (s *Session) rpc(ctx context.Context, method string, params any) (json.RawM
 		return nil, meta, &ErrStatus{"error", "no JSON-RPC answer to the request in what came back"}
 	}
 	if msg.Error != nil {
+		if msg.Error.Code == http.StatusPaymentRequired { // how x402 asks for payment over MCP
+			return nil, meta, &ErrStatus{"pay", "JSON-RPC error 402: " + Short(string(s.redact([]byte(msg.Error.Message))), 300)}
+		}
 		return nil, meta, &ErrStatus{"error", fmt.Sprintf("JSON-RPC error %d: %s", msg.Error.Code, Short(string(s.redact([]byte(msg.Error.Message))), 300))}
 	}
 	return s.blank(msg.Result), meta, nil

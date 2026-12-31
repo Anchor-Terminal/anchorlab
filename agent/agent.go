@@ -82,6 +82,9 @@ func Run(ctx context.Context, o Options, t targets.Target) []journal.Result {
 	base := journal.Result{Run: run, Slug: t.Slug, Company: t.Company, Started: started, Harness: o.Version}
 
 	sess, tools, keyed, err := o.open(ctx, run, t)
+	if err == nil {
+		sess.ReadAnswers = o.Open == nil // the bench's servers are ours, and say what went wrong as MCP does
+	}
 	base.Key = keyed
 	connect := base
 	connect.Task, connect.Outcome = "connect", "none"
@@ -213,7 +216,7 @@ func (o Options) open(ctx context.Context, run string, t targets.Target) (sess *
 func openStatus(err error) string {
 	var es *gateway.ErrStatus
 	if errors.As(err, &es) {
-		if s := map[string]string{"auth": "auth", "unreachable": "unreachable", "timeout": "unreachable", "incomplete": "unreachable", "refused": "refused"}[es.Status]; s != "" {
+		if s := map[string]string{"auth": "auth", "pay": "auth", "unreachable": "unreachable", "timeout": "unreachable", "incomplete": "unreachable", "refused": "refused"}[es.Status]; s != "" {
 			return s
 		}
 	}
@@ -270,7 +273,7 @@ func tally(r *journal.Result, tools []gateway.Tool, calls []gateway.Call) {
 	}
 	by := map[string]*acc{}
 	var all, worked []int // every call the server was sent, and the ones that answered without an error
-	auths := 0
+	auths, pays := 0, 0
 	for _, c := range calls {
 		if c.Tool == "" {
 			continue
@@ -297,8 +300,11 @@ func tally(r *journal.Result, tools []gateway.Tool, calls []gateway.Call) {
 		} else {
 			a.errs++
 			r.Errors++
-			if c.Status == "auth" {
+			switch c.Status {
+			case "auth":
 				auths++
+			case "pay":
+				pays++
 			}
 		}
 		if c.Ms > 0 {
@@ -348,8 +354,12 @@ func tally(r *journal.Result, tools []gateway.Tool, calls []gateway.Call) {
 	// every call the server was sent came back "you need a key": the server lists its tools to
 	// anyone and runs them for no one without an account. That's a finding about the server, not a
 	// model failing, so it's status auth with nothing callable rather than a failure.
-	if r.Calls > 0 && auths == r.Calls {
+	// A server that wants to be paid for every call is the same finding, and says which it was.
+	if r.Calls > 0 && auths+pays == r.Calls {
 		r.Status, r.Outcome = "auth", "none"
+		if pays > 0 {
+			r.Wants = "pay"
+		}
 	}
 }
 

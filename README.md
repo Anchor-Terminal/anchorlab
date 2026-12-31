@@ -833,7 +833,10 @@ numbers and some fields left out:
 ```
 
 `p50Ms` and `p95Ms` are over every call the server was sent. `okP50Ms` and `okP95Ms` are over the
-ones that answered without an error, and they're what the site scores speed on.
+ones that answered without an error, and they're what the site scores speed on. An answer whose body is
+only a refusal (no key, pay first, a missing argument) is an error here, however the server marked it
+(package `answer`). A server that turned every call down has `"status":"auth"`, with `"wants":"pay"` when it
+asked to be paid.
 
 ## Never
 

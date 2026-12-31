@@ -1691,6 +1691,18 @@ small, they use the standard library only, and they treat everything above as da
   - *One at a time, three waiting.* More are told to come back at once. The site falls back to its
     word search, which is better than a person waiting a minute.
 
+- **An operation is asked at its own address (31 December 2026).** An OpenAPI document gives the
+  API's address once, and any path or operation in it can name another. The lab read only the first,
+  so an operation that lives elsewhere was asked where it isn't, and the 404 went down as the API's.
+  Of 407 descriptions of listed APIs that could be read, 20 have such operations, 173 GETs between
+  them. IPinfo's `/lite/{ip}` was one: a page that isn't there at `ipinfo.io`, and an API that asks
+  for a token at `api.ipinfo.io`, which is what its document says. Now the operation's address comes
+  first, then its path's, then the document's, each through the same check (https, a name, no
+  credentials), and the first the lab can use of those given. An operation whose own address is no
+  use (a WebSocket, a name with a variable in it) isn't offered, since asking somewhere else tests
+  nothing. A document with no usable address of its own is read as long as its operations have one. A
+  key is sealed for one origin and still goes nowhere else: with one, an operation that lives on
+  another origin isn't offered. What's saved about those 20 APIs is corrected when each is next tested.
 - **letme's clients live here (29 December 2026).** letme (letme.dev) picks a tool for a job, and it
   has a client each for Python, JavaScript and Go. Its own grade asked for them with tests anyone can
   read, and the site's repository is private. Vlad: "the lab one sis public so we can just put it

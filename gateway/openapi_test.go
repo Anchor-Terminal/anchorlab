@@ -587,3 +587,95 @@ func TestOpenAPIWithKey(t *testing.T) {
 		}
 	}
 }
+
+// An operation that names its own address is asked there, and a document whose own address is no use
+// is still read when its operations have better ones. A key goes to neither.
+func TestOperationsOwnAddress(t *testing.T) {
+	allowLoopback = true
+	defer func() { allowLoopback = false }()
+	var got []string
+	serve := func(name string) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = append(got, name+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+			fmt.Fprint(w, `{"ok":true}`)
+		}))
+	}
+	main, other := serve("main"), serve("other")
+	defer main.Close()
+	defer other.Close()
+	var spec string
+	docs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, spec) }))
+	defer docs.Close()
+	const paths = `"paths":{
+		"/plain":{"get":{"operationId":"plain"}},
+		"/own":{"get":{"operationId":"own","servers":[{"url":"wss://x.example.com"},{"url":"%[2]s/v2/"}]}},
+		"/path":{"servers":[{"url":"%[2]s"}],"get":{"operationId":"path"}},
+		"/both":{"servers":[{"url":"%[2]s/no"}],"get":{"operationId":"both","servers":[{"url":"%[2]s/yes"}]}},
+		"/lost":{"get":{"operationId":"lost","servers":[{"url":"https://{region}.example.com"}]}}}}`
+	lim, ctx := DefaultLimits, context.Background()
+	lim.MinInterval = 0
+	open := func(servers string, cred *Credential) (*Session, []string, error) {
+		spec = fmt.Sprintf(`{"openapi":"3.1.0",`+servers+paths, main.URL, other.URL)
+		var s *Session
+		var tools []Tool
+		var err error
+		if cred != nil {
+			s, tools, err = OpenAPIWithKey(ctx, docs.URL, "", "anchor-lab/test", lim, cred)
+		} else {
+			s, tools, err = OpenAPI(ctx, docs.URL, "", "anchor-lab/test", lim)
+		}
+		var names []string
+		for _, tl := range tools {
+			names = append(names, tl.Name)
+		}
+		return s, names, err
+	}
+	call := func(s *Session, names []string) []string {
+		got = nil
+		for _, n := range names {
+			if r := s.CallTool(ctx, n, nil); !r.OK {
+				t.Errorf("%s: %+v", n, r)
+			}
+		}
+		return got
+	}
+
+	s, names, err := open(`"servers":[{"url":"%[1]s/v1"}],`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"other /yes/both ", "other /v2/own ", "other /path ", "main /v1/plain "}
+	if sent := call(s, names); !reflect.DeepEqual(sent, want) || s.URL != main.URL+"/v1" {
+		t.Errorf("sent %q from %s, want %q", sent, s.URL, want)
+	}
+
+	// the document's own address is on the reader's own machine, say: only the others are offered
+	if s, names, err = open(`"servers":[{"url":"ftp://%[1]s"}],`, nil); err != nil {
+		t.Fatal(err)
+	}
+	if sent := call(s, names); !reflect.DeepEqual(sent, want[:3]) || s.URL != other.URL+"/yes" {
+		t.Errorf("sent %q from %s, want %q", sent, s.URL, want[:3])
+	}
+
+	// a key is sealed for one origin, and an operation that lives elsewhere isn't offered at all
+	if s, names, err = open(`"servers":[{"url":"%[1]s/v1"}],`, &Credential{Header: "Authorization", Value: "k-123456789", Origin: main.URL}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := call(s, names); !reflect.DeepEqual(sent, []string{"main /v1/plain k-123456789"}) {
+		t.Errorf("with a key, sent %q", sent)
+	}
+}
+
+func TestOwnAddressInAMovedDocument(t *testing.T) {
+	at, _ := url.Parse("https://raw.githubusercontent.com/a/b/main/openapi.yaml")
+	for _, c := range []struct{ own, base, want string }{
+		{"/admin/v1", "https://api.example.com/v1", "https://api.example.com/admin/v1"},
+		{"https://img.example.com/", "https://api.example.com/v1", "https://img.example.com"},
+		{"/admin/v1", "", ""}, // nobody says where that is
+		{"http://localhost:1", "https://api.example.com", ""},
+	} {
+		if got := ownAddress([]apiServer{{c.own}}, at, true, c.base); got != c.want {
+			t.Errorf("%s with %q: %q, want %q", c.own, c.base, got, c.want)
+		}
+	}
+}

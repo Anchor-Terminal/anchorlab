@@ -158,15 +158,43 @@ small, they use the standard library only, and they treat everything above as da
     tools that change nothing and need no arguments, spread over its list. All turned down for want of a
     key is the result it had, with `turns` 0. Any other answer from any of them, and the model has
     the server, with those calls forgotten.
-  - *Known to be locked* is three tests in a row, on two days or more, no tool of it ever having answered,
-    and the model having looked in the last four weeks (`schedule.locked`). The site scores the last 30 days,
-    so a tool that opened where the calls don't look is found inside them. By 29 December that's 161 of the 964.
+  - *Known to be locked* is one test where every call wanted a key, no tool of it ever having answered, and
+    the model having looked in the last week, or in the last four once it has on two days (`schedule.locked`).
+    The site scores the last 30 days, so a tool that opened where the calls don't look is found inside them. It
+    was three tests in a row until 31 December: of 541 tests after a single such one, 11 found a tool that
+    answered, and those three tests took a fifth of the model's time.
   - *The model does it whatever the history* when there's a key for the server, or when somebody asked for the test.
   - *Rejected:* making the same two calls again. 72 of the listings had said "you need a key" in one test
     and something else in another. On a server where some tools are open and some aren't, two refusals first
     decide the test, and repeating them would have kept such a server at nothing.
   - *Still so:* the second refusal ends a test with the model too, so a server like that can come out at nothing on
     a day the program starts with the wrong tools. Changing it moves scores, so it's a decision of its own.
+- **The model is asked only what it hasn't settled (31 December 2026).** Vlad: "i'm sure we can 10x usage or
+  10x speed or something, the lab feels slow and not fully useful now". The model is where the time goes: 124 of
+  the 133 hours the box tested in the week from 24 December. Read from the site's results, 1,039 of
+  that week's 1,630 tests found the same tools answering as the test before. A tool the model had got to
+  answer answered again in 74% of tests. One it had failed at in its last test answered in 5%, after two such
+  tests in 2%, and after that in 1% or none. More than half of what it tried was tools it had failed at before.
+  - *So a test starts with what's known* (`agent/known.go`), when the list of tools hasn't changed. The call the
+    model found for a tool in the last four weeks is made again, with no model, and a tool that answers
+    is settled for the test. One that worked and doesn't now, after a second try, goes back to the model with
+    all its tries. A tool the model tried and failed at in two tests in a row, on two days, is left for a week, and
+    its last call is made once, which is how a tool that's been mended is seen before then.
+  - *The model gets the rest,* told what has answered and with which arguments, since one tool often needs an
+    id another returns. With nothing left, no model is asked and the test is a few calls.
+  - *It scores the same.* The site's Task success counts a tool that answered in any test of the last 30 days, and
+    its Performance times the calls that worked. A call made again is the model's own, four weeks old at most.
+  - *A result says which* (`kept`, `left`, and `held` on each tool), so a reader can tell a test the model did
+    from one it had done before. New fields, and none of the old ones means anything else.
+  - *What it saves.* Played over that week's tests, 900 of the 1,630 leave the model nothing to do, 59 of the 124
+    hours, and the rest have fewer tools to ask about: 2.8 times less of the model's time if that goes down with the
+    tools left. What it would have missed: 115 answers in 9,672 tries that weren't made, less whichever
+    the one call finds, each found a week later at most.
+  - *The model does all of it* for a first test, another model, a changed list, a key that came or went, and a
+    test somebody asked for, which is how a vendor's fix is looked at the same day.
+  - *With nothing due,* a server whose last test left the model nothing isn't tested early.
+  - *Rejected:* leaving out the tests with nothing for the model. A score under 70 counts only with tests on two days,
+    and Performance is the newest test's.
 - **The program sees what the server said.** A tool's error text and the body of an HTTP error
   come back in the reply's `Error`, which the SDK documents as why the call failed. Before, `Error`
   held a fixed phrase and the text sat in `Text`, so a model printing `Error` never saw "missing
@@ -1816,7 +1844,8 @@ real run, because the page should be shaped by what the results look like.
 | Tools described in one message, and characters of their descriptions and schemas | 40, 60,000 | `batchTools`, `batchChars` in `agent/agent.go` |
 | One tool's description, and its schema, as the model reads them | 500 and 3,000 characters | `block` in `agent/agent.go` |
 | Tries at one tool | 3 | `Attempts` |
-| Tools a locked server is asked about without the model, tests that make it one, and the longest without the model | 2 to 6, 3 in a row on two days, 28 days | `lockedLeast`, `lockedMost`, `settledAt`, `lockedAsk` |
+| Tools a locked server is asked about without the model, tests that make it one, and the longest without the model | 2 to 6, 1, 7 days and then 28 | `lockedLeast`, `lockedMost`, `lockedSoon`, `lockedAsk` |
+| How long a call the model found is made again without it, the tests that make it give a tool up, and for how long | 28 days, 2 in a row on two days, 7 days | `keepFor`, `leaveAt`, `leaveFor` |
 | Calls to one tool held back because their arguments don't fit its schema, and arguments one of them is told about | 2, 5 | `gateway.HeldBack`, `maxMisfits` |
 | A program's build, and its run | 3 min, 90 s (2 min at most) | `buildLimit`, `JobTimeout`, `maxRunLimit` |
 | A program, and what's kept of its output | 256 KB, 64 KB | `maxSource`, `maxOutput` in `cell.go` |

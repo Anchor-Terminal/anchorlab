@@ -16,25 +16,48 @@ import (
 
 const (
 	checkTools = 40              // calls one check repeats at most
+	triedTools = 200             // tools with no answer whose last call is kept
 	checkArgs  = 8 << 10         // bytes of arguments kept for one tool
 	checkLimit = 3 * time.Minute // one check, everything included
 	checkAgain = 2 * time.Second // before a call that failed is tried once more
 )
 
 // works is what an explore got to answer: for each tool that changes nothing, the arguments of its
-// first call that worked. Never a change tool, not even in its dry run.
+// first call that worked. A change tool's dry run is kept apart, and so is the last call of a tool that
+// never answered: the daily round makes neither, and the next test does (known.go).
 func works(url string, tools []gateway.Tool, calls []gateway.Call, at time.Time) journal.Works {
-	w := journal.Works{URL: url, Made: at, Tools: map[string]json.RawMessage{}, List: fingerprint(tools)}
-	reads := readOnly(tools)
+	w := journal.Works{URL: url, Made: at, Tools: map[string]json.RawMessage{}, List: fingerprint(tools),
+		Dry: map[string]json.RawMessage{}, Tried: map[string]json.RawMessage{}}
+	reads, dry := readOnly(tools), map[string]bool{}
+	for _, t := range tools {
+		if ok, _ := gateway.Callable(t); ok {
+			dry[t.Name] = !reads[t.Name]
+		}
+	}
 	for _, c := range calls {
-		if c.Status != "ok" || !reads[c.Tool] || w.Tools[c.Tool] != nil || len(w.Tools) >= checkTools || len(c.Args) > checkArgs {
+		_, may := dry[c.Tool]
+		if !may || len(c.Args) > checkArgs {
 			continue
 		}
 		args := c.Args
 		if len(args) == 0 {
 			args = json.RawMessage(`{}`)
 		}
-		w.Tools[c.Tool] = args
+		to := w.Tools
+		if dry[c.Tool] {
+			to = w.Dry
+		}
+		switch {
+		case c.Status == "ok" && to[c.Tool] == nil && len(to) < checkTools:
+			to[c.Tool] = args
+		case c.Status != "ok" && gateway.Sent(c.Status) && (w.Tried[c.Tool] != nil || len(w.Tried) < triedTools):
+			w.Tried[c.Tool] = args // the last one stays
+		}
+	}
+	for name := range w.Tried {
+		if w.Tools[name] != nil || w.Dry[name] != nil {
+			delete(w.Tried, name)
+		}
 	}
 	return w
 }

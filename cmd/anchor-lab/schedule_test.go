@@ -176,3 +176,41 @@ func TestScheduleLeavesItToTheRound(t *testing.T) {
 		t.Error("a server with a call that errors can't be tested early")
 	}
 }
+
+// What's known of a server's tools goes with the model, the list and the key, and a server whose last test
+// left the model nothing to do isn't tested early.
+func TestSchedulePast(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	r := journal.Result{Slug: "s", Task: "explore", Model: "m", Status: "ok", Outcome: "partial", Ended: t0, Tools: 2, ToolsOK: 1, Calls: 4, Errors: 3, Turns: 3, SchemaBytes: 100,
+		PerTool: []journal.ToolResult{{Name: "a", Calls: 1, OK: 1}, {Name: "b", Calls: 3, Errors: 3}}}
+	s := newSchedule(7 * 24 * time.Hour)
+	s.note(r)
+	r.Ended = t0.Add(24 * time.Hour)
+	s.note(r)
+	p := s.past("s", "m", false)
+	if !p["a"].Answered.Equal(r.Ended) || p["b"].Missed != 2 {
+		t.Errorf("known: %+v", p)
+	}
+	if s.past("s", "m", true) != nil || s.past("s", "other", false) != nil || s.past("x", "m", false) != nil {
+		t.Error("another model, a key or another server knows none of it")
+	}
+	list := []targets.Target{{Slug: "s"}}
+	if _, ok := s.early(list, "m", t0.Add(3*24*time.Hour)); !ok {
+		t.Error("a tool without an answer is worth an early test")
+	}
+	r.Ended, r.Turns, r.Kept, r.Left = t0.Add(3*24*time.Hour), 0, 1, 1
+	r.PerTool = []journal.ToolResult{{Name: "a", Calls: 1, OK: 1, Held: journal.HeldKept}, {Name: "b", Calls: 1, Errors: 1, Held: journal.HeldLeft}}
+	s.note(r)
+	if _, ok := s.early(list, "m", t0.Add(5*24*time.Hour)); ok {
+		t.Error("tested early with nothing for the model to do")
+	}
+	if p := s.past("s", "m", false); p["b"].Missed != 2 || !p["a"].Answered.Equal(t0.Add(24*time.Hour)) {
+		t.Errorf("a test with no model changed what the model knows: %+v", p)
+	}
+	r.SchemaBytes, r.Turns = 101, 2
+	r.PerTool = []journal.ToolResult{{Name: "b", Calls: 3, Errors: 3}}
+	s.note(r)
+	if p := s.past("s", "m", false); len(p) != 1 || p["b"].Missed != 1 {
+		t.Errorf("a changed list starts again: %+v", p)
+	}
+}

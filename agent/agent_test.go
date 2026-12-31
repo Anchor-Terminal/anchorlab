@@ -319,7 +319,7 @@ func many(n int) []gateway.Tool {
 // A server whose list fits one message is shown as it always was. A bigger one is described a
 // batch at a time, and what a batch holds is counted in tools and in characters.
 func TestListingBatches(t *testing.T) {
-	small := newListing(many(39))
+	small := newListing(many(39), nil)
 	if !small.whole || small.batches != 1 || small.turns(12) != 12 || small.waiting("t039") {
 		t.Errorf("40 tools: %+v", small)
 	}
@@ -330,7 +330,7 @@ func TestListingBatches(t *testing.T) {
 		t.Errorf("after a program on a small server: %v, %d later, %q", now, later, described)
 	}
 
-	big := newListing(many(100))
+	big := newListing(many(100), nil)
 	if big.whole || big.batches != 3 || len(big.first) != 40 || len(big.later) != 60 || big.turns(12) != 16 || big.turns(6) != 10 {
 		t.Errorf("101 tools: %d batches, %d first, %d later, %d turns", big.batches, len(big.first), len(big.later), big.turns(12))
 	}
@@ -381,7 +381,7 @@ func TestListingBatches(t *testing.T) {
 	for i := range wordy {
 		wordy[i].InputSchema = json.RawMessage(`{"type":"object","description":"` + strings.Repeat("x", 2900) + `"}`)
 	}
-	if l := newListing(wordy); l.whole || l.batches != 2 || len(l.first) < 15 || len(l.first) > 20 {
+	if l := newListing(wordy, nil); l.whole || l.batches != 2 || len(l.first) < 15 || len(l.first) > 20 {
 		t.Errorf("30 tools of 3,000 characters each: %d batches, %d in the first", l.batches, len(l.first))
 	}
 	// and what a description or a schema loses to its limit is said

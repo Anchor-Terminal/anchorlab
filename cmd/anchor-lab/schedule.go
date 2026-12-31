@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Anchor-Terminal/anchorlab/agent"
 	"github.com/Anchor-Terminal/anchorlab/journal"
 	"github.com/Anchor-Terminal/anchorlab/targets"
 )
@@ -36,7 +37,12 @@ const timedOK = 3
 
 // lockedAsk is the longest a server that has always wanted a key goes without a model looking at it. The
 // site scores the last 30 days, so a tool that opened where the calls don't look is found inside them.
-const lockedAsk = 28 * 24 * time.Hour
+// Until it has looked on two days that's a week: one test in fifty finds something after a single one that
+// wanted a key for everything.
+const (
+	lockedAsk  = 28 * 24 * time.Hour
+	lockedSoon = 7 * 24 * time.Hour
+)
 
 func whatFound(r journal.Result) found {
 	callable := r.Tools - r.ToolsRefused
@@ -67,6 +73,8 @@ type lastTest struct {
 	keyed int       // tests in a row, this one included, where every call wanted a key we don't have
 	first time.Time // when the first of those ended
 	asked time.Time // when the model last wrote programs for it
+	eyed  int       // the days it did, of those tests that wanted a key
+	idle  bool      // no model was needed: every tool is settled for now
 }
 
 // settled says the last few tests agree, so another one soon would only say it again.
@@ -116,11 +124,47 @@ type schedule struct {
 	any    map[string]lastTest             // tests that ended before a model was asked, which stand for every model
 	open   map[string]bool                 // servers a tool of which has ever answered, whichever model asked
 	broken map[string]time.Time            // when the box last failed under a server's test
+	tools  map[[2]string]toolsPast         // what each model has settled about each tool of a server
 	check  func(slug string) journal.Check // its latest check in the daily round (daily.go), nil for none
 }
 
 func newSchedule(most time.Duration) *schedule {
-	return &schedule{most: most, by: map[[2]string]lastTest{}, any: map[string]lastTest{}, open: map[string]bool{}, broken: map[string]time.Time{}}
+	return &schedule{most: most, by: map[[2]string]lastTest{}, any: map[string]lastTest{}, open: map[string]bool{}, broken: map[string]time.Time{}, tools: map[[2]string]toolsPast{}}
+}
+
+// toolsPast is what a model's tests of a server say about each of its tools, as long as the server
+// lists the same ones and is called the same way, with a key or without.
+type toolsPast struct {
+	schemas int // the size of the list, which changes when a tool or what's said about it does
+	keyed   bool
+	by      map[string]agent.Past
+}
+
+// remember adds a test to what's known of the server's tools.
+func (s *schedule) remember(r journal.Result) {
+	k := [2]string{r.Slug, r.Model}
+	p := s.tools[k]
+	if p.by == nil || p.schemas != r.SchemaBytes || p.keyed != r.Key {
+		p = toolsPast{schemas: r.SchemaBytes, keyed: r.Key}
+	}
+	by := make(map[string]agent.Past, len(r.PerTool)) // a new map, since a test may be reading the old one
+	for name, was := range p.by {
+		by[name] = was
+	}
+	for _, t := range r.PerTool {
+		by[t.Name] = by[t.Name].Add(t, r.Ended)
+	}
+	p.by = by
+	s.tools[k] = p
+}
+
+// past is what's known of a server's tools for a test with this model, called with a key or without.
+func (s *schedule) past(slug, model string, keyed bool) map[string]agent.Past {
+	p := s.tools[[2]string{slug, model}]
+	if p.keyed != keyed {
+		return nil
+	}
+	return p.by
 }
 
 // note takes a result as it was written. A connection that went on to be explored says nothing: the
@@ -135,11 +179,23 @@ func (s *schedule) note(r journal.Result) {
 		if r.Turns > 0 {
 			t.asked = r.Ended
 		}
+		t.idle = r.Turns == 0 && r.Kept+r.Left > 0
 		if r.Status == "auth" && !r.Key {
 			t.keyed, t.first = 1, r.Ended
+			if r.Turns > 0 {
+				t.eyed = 1
+			}
 		}
+		s.remember(r)
 	}
 	follow := func(before lastTest) lastTest {
+		if t.keyed > 0 && before.keyed > 0 {
+			if t.eyed == 0 || day(before.asked) == day(t.asked) {
+				t.eyed = max(before.eyed, t.eyed)
+			} else {
+				t.eyed += before.eyed
+			}
+		}
 		if t.asked.IsZero() {
 			t.asked = before.asked
 		}
@@ -205,12 +261,16 @@ func (s *schedule) dueAt(t targets.Target, model string) time.Time {
 	return at
 }
 
-// locked says a server's next test can ask it with no model whether it still wants a key: it has in the
-// last three tests at least, on two days or more, no tool of it has ever answered, and the model has
-// looked at it in the last four weeks.
+// locked says a server's next test can ask it with no model whether it still wants a key: it did for every
+// call of its last test, no tool of it has ever answered, and the model has looked at it lately, which is
+// a week until it has on two days and four weeks after that.
 func (s *schedule) locked(slug, model string, now time.Time) bool {
 	l := s.by[[2]string{slug, model}]
-	return l.keyed >= settledAt && day(l.first) != day(l.ended) && !s.open[slug] && now.Sub(l.asked) < lockedAsk
+	look := lockedSoon
+	if l.eyed >= 2 {
+		look = lockedAsk
+	}
+	return l.keyed > 0 && !s.open[slug] && now.Sub(l.asked) < look
 }
 
 // due is the servers to test now, in order: the reviewed listings before the index, and in each the
@@ -242,14 +302,15 @@ func (s *schedule) due(list []targets.Target, model string, now time.Time) []tar
 // early is a server to test when none is due, so the lab doesn't sit idle: the one whose last test is
 // oldest, an MCP server before an API, and none tested in the last 20 hours. One that never answered
 // waits its week, since asking again changes nothing until the daily round finds it changed, and so
-// does one the round vouches for: the model would write the same programs over again.
+// does one the round vouches for, or whose last test left the model nothing to do: it would only be the
+// round's calls once more.
 func (s *schedule) early(list []targets.Target, model string, now time.Time) (targets.Target, bool) {
 	var best targets.Target
 	var bestAt time.Time
 	have := false
 	for _, t := range list {
 		last, c := s.last(t.Slug, model)
-		if last.ended.IsZero() || last.found == foundNone || last.found == foundNothing || now.Sub(last.ended) < againIdle || last.vouched(c) {
+		if last.ended.IsZero() || last.found == foundNone || last.found == foundNothing || now.Sub(last.ended) < againIdle || last.idle || last.vouched(c) {
 			continue
 		}
 		if b, ok := s.broken[t.Slug]; ok && now.Sub(b) < againBroken {

@@ -209,6 +209,7 @@ func run(args []string) error {
 	last := newSchedule(*retest)
 	journal.Results(*state, 0, func(_ int, _ []byte, r journal.Result) { last.note(r) })
 	o.Locked = func(t targets.Target) bool { return last.locked(t.Slug, o.Model, time.Now()) }
+	o.Past = func(t targets.Target, keyed bool) map[string]agent.Past { return last.past(t.Slug, o.Model, keyed) }
 	// the daily round goes on beside all of it, on root: a pause doesn't stop it
 	inUse := newHosts()
 	if *every > 0 && !*once && *only == "" {
@@ -257,7 +258,7 @@ func run(args []string) error {
 			}
 			os.Remove(rq.File)
 			ro := o
-			ro.Locked = nil // somebody asked for this test, so a model does it
+			ro.Locked, ro.Past = nil, nil // somebody asked for this test, so a model does it all
 			if rq.Model == "" || !modelName.MatchString(rq.Model) {
 				j.Event("", "retest.refused", map[string]any{"model": rq.Model})
 				continue

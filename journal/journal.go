@@ -74,9 +74,14 @@ type Result struct {
 	ToolsOK      int    `json:"toolsOk"`
 	ToolsRefused int    `json:"toolsRefused"` // tools the policy doesn't call (they may change something)
 	Turns        int    `json:"turns"`
-	Builds       int    `json:"builds"`
-	BuildFails   int    `json:"buildFails"`
-	WallMs       int64  `json:"wallMs"`
+	// Kept is the tools whose call from an earlier test was made again and answered, so the model
+	// wasn't asked about them, and Left the ones it wasn't asked about because its last tests got
+	// nothing from them. With both and no turns, no model was asked anything
+	Kept       int   `json:"kept,omitempty"`
+	Left       int   `json:"left,omitempty"`
+	Builds     int   `json:"builds"`
+	BuildFails int   `json:"buildFails"`
+	WallMs     int64 `json:"wallMs"`
 
 	// What the run cost, for cost per job: the model's time and tokens as its server counted them,
 	// and the cells' time building and running the programs. The box's model is local, so the cost
@@ -105,7 +110,14 @@ type ToolResult struct {
 	FirstOK  int    `json:"firstOk,omitempty"`  // which attempt first answered without an error, 0 for never
 	Refusals int    `json:"refusals,omitempty"` // tries at a tool the lab doesn't call, which the model was told not to call
 	MedianMs int    `json:"medianMs,omitempty"`
+	Held     string `json:"held,omitempty"` // HeldKept or HeldLeft when the model wasn't asked about it, "" when it was
 }
+
+// Why a model wasn't asked about a tool in a run (Result.Kept, Result.Left).
+const (
+	HeldKept = "kept" // the call a model found in an earlier test was made again, and answered
+	HeldLeft = "left" // the model's last tests got no answer from it: its last call was made once more
+)
 
 // ToolName is what a tool's name has to look like to be written into a Result. The name comes from
 // the server under test, so it's the one string in a Result a stranger chose.

@@ -67,14 +67,14 @@ func changesByGet(id, path string) bool {
 
 // apiSpec is what a session keeps of an API's description.
 type apiSpec struct {
-	base string // where requests go, with no slash at the end
-	ops  map[string]apiOp
+	ops map[string]apiOp
 	// All is every operation the document has, Reads the GET ones, and Offered the GET ones a
 	// model is given (MaxOperations at most, the deprecated ones left out)
 	All, Reads, Offered int
 }
 
 type apiOp struct {
+	base   string // where its requests go, with no slash at the end
 	path   string // as the document writes it: /pets/{petId}
 	params []apiParam
 }
@@ -215,9 +215,7 @@ func openAPI(ctx context.Context, specURL, base, userAgent string, lim Limits, c
 		Info    struct {
 			Title string `json:"title"`
 		} `json:"info"`
-		Servers []struct {
-			URL string `json:"url"`
-		} `json:"servers"`
+		Servers    []apiServer                           `json:"servers"`
 		Host       string                                `json:"host"`     // Swagger 2
 		BasePath   string                                `json:"basePath"` // Swagger 2
 		Schemes    []string                              `json:"schemes"`  // Swagger 2
@@ -237,43 +235,40 @@ func openAPI(ctx context.Context, specURL, base, userAgent string, lim Limits, c
 		return nil, nil, &ErrStatus{"error", "not an OpenAPI document with paths in it"}
 	}
 
-	if base == "" {
+	// where requests go: the address we were given, or the one the document names. An operation can
+	// name its own (below), so a document whose own address is no use is only let go once no
+	// operation has a better one
+	at, err := url.Parse(specURL)
+	if err != nil {
+		return nil, nil, &ErrStatus{"refused", err.Error()}
+	}
+	lost := moved || at.Host == rawHost
+	var baseErr error
+	if base != "" {
+		base = strings.TrimRight(base, "/")
+		if err := CheckURL(base); err != nil {
+			return nil, nil, &ErrStatus{"refused", "the API's address: " + err.Error()}
+		}
+	} else {
+		servers := doc.Servers
 		switch {
-		case len(doc.Servers) > 0 && doc.Servers[0].URL != "":
-			base = doc.Servers[0].URL
+		case len(servers) > 0 && servers[0].URL != "":
 		case doc.Host != "":
 			scheme := "https"
 			if len(doc.Schemes) > 0 && doc.Schemes[0] == "http" {
 				scheme = "http"
 			}
-			base = scheme + "://" + doc.Host + doc.BasePath
+			servers = []apiServer{{scheme + "://" + doc.Host + doc.BasePath}}
 		default:
-			base = "/"
+			servers = []apiServer{{"/"}}
 		}
-		if strings.ContainsAny(base, "{}") {
-			return nil, nil, &ErrStatus{"error", "the description's server address has variables in it: give the API's address"}
-		}
-		// a server address may be relative to where the description is, but not when that's GitHub's
-		// copy of the file or somewhere it moved to, a documentation site as a rule: every call would
-		// go there, and its 404s would be the API's
-		if at, err := url.Parse(specURL); err == nil {
-			if ref, err := url.Parse(base); err == nil && ref.Host == "" && (moved || at.Host == rawHost) {
-				return nil, nil, &ErrStatus{"error", "the description doesn't say where the API is: give the API's address"}
-			}
-			if ref, err := url.Parse(base); err == nil {
-				base = at.ResolveReference(ref).String()
-			}
-		}
+		base, baseErr = serverAddress(servers, at, lost)
 	}
-	base = strings.TrimRight(base, "/")
-	if err := CheckURL(base); err != nil {
-		return nil, nil, &ErrStatus{"refused", "the API's address: " + err.Error()}
-	}
-	if cred != nil && originOf(base) != originOf(cred.Origin) {
+	if cred != nil && base != "" && originOf(base) != originOf(cred.Origin) {
 		return nil, nil, ErrKeyElsewhere
 	}
 
-	spec := &apiSpec{base: base, ops: map[string]apiOp{}}
+	spec := &apiSpec{ops: map[string]apiOp{}}
 	s := &Session{URL: base, reqURL: base, Limits: lim, client: client, ua: userAgent, tools: map[string]Tool{}, api: spec,
 		Protocol: "openapi/" + clip(version, 12), Server: clip(doc.Info.Title, 80), ListMs: listMs}
 	if !printable(s.Protocol) {
@@ -326,6 +321,8 @@ func openAPI(ctx context.Context, specURL, base, userAgent string, lim Limits, c
 		item := doc.Paths[path]
 		var shared []json.RawMessage
 		json.Unmarshal(item["parameters"], &shared)
+		var itemServers []apiServer
+		json.Unmarshal(item["servers"], &itemServers)
 		for _, method := range []string{"get", "post", "put", "patch", "delete"} {
 			rawOp, ok := item[method]
 			if !ok {
@@ -337,15 +334,29 @@ func openAPI(ctx context.Context, specURL, base, userAgent string, lim Limits, c
 				Description string            `json:"description"`
 				Deprecated  bool              `json:"deprecated"`
 				Parameters  []json.RawMessage `json:"parameters"`
+				Servers     []apiServer       `json:"servers"`
 			}
 			if !lenient(rawOp, &op) {
 				continue
 			}
 			spec.All++
 			read := method == "get"
+			opBase := base
 			if read {
 				spec.Reads++
 				if op.Deprecated || spec.Offered >= MaxOperations {
+					continue
+				}
+				// an operation's own address comes before its path's, and that before the document's
+				own := op.Servers
+				if len(own) == 0 {
+					own = itemServers
+				}
+				if len(own) > 0 {
+					opBase = ownAddress(own, at, lost, base)
+				}
+				if opBase == "" || (cred != nil && originOf(opBase) != originOf(cred.Origin)) {
+					// nowhere the lab can send it, or somewhere the key we were given may not go
 					continue
 				}
 				spec.Offered++
@@ -373,7 +384,7 @@ func openAPI(ctx context.Context, specURL, base, userAgent string, lim Limits, c
 			if read && !changesByGet(op.ID, path) {
 				t.Annotations.ReadOnly = &yes
 				props, required := map[string]any{}, []string{}
-				ao := apiOp{path: path}
+				ao := apiOp{base: opBase, path: path}
 				seen := map[string]bool{}
 				// the operation's own parameters come before the path's, and win a name both have
 				given := append(append([]json.RawMessage{}, op.Parameters...), shared...)
@@ -411,7 +422,68 @@ func openAPI(ctx context.Context, specURL, base, userAgent string, lim Limits, c
 	if spec.Reads == 0 {
 		return nil, nil, &ErrStatus{"error", "the description has no GET operation, and the lab sends nothing else"}
 	}
+	if base == "" {
+		if spec.Offered == 0 {
+			return nil, nil, baseErr
+		}
+		for _, t := range tools { // the first operation's own address stands for the API's
+			if op, ok := spec.ops[t.Name]; ok {
+				s.URL, s.reqURL = op.base, op.base
+				break
+			}
+		}
+	}
 	return s, tools, nil
+}
+
+// apiServer is an address a description gives for an API, or for one path or operation of it.
+type apiServer struct {
+	URL string `json:"url"`
+}
+
+// serverAddress is the first of a description's addresses the lab can send requests to, with no
+// slash at the end, or why there's none, in the first one's case. An address may be relative to
+// where the description is (at), but not when that's GitHub's copy of the file or somewhere it moved
+// to (lost), a documentation site as a rule: every call would go there, and its 404s would be the
+// API's.
+func serverAddress(servers []apiServer, at *url.URL, lost bool) (string, error) {
+	var first error
+	for _, sv := range servers {
+		addr, err := func() (string, error) {
+			if strings.ContainsAny(sv.URL, "{}") {
+				return "", &ErrStatus{"error", "the description's server address has variables in it: give the API's address"}
+			}
+			ref, err := url.Parse(sv.URL)
+			if err != nil {
+				return "", &ErrStatus{"refused", "the API's address: " + err.Error()}
+			}
+			if ref.Host == "" && lost {
+				return "", &ErrStatus{"error", "the description doesn't say where the API is: give the API's address"}
+			}
+			addr := strings.TrimRight(at.ResolveReference(ref).String(), "/")
+			if err := CheckURL(addr); err != nil {
+				return "", &ErrStatus{"refused", "the API's address: " + err.Error()}
+			}
+			return addr, nil
+		}()
+		if err == nil {
+			return addr, nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return "", first
+}
+
+// ownAddress is serverAddress for a path or an operation that names its own. A relative one in a
+// document that's lost is read against the API's own address, base, which is all it can mean there.
+func ownAddress(servers []apiServer, at *url.URL, lost bool, base string) string {
+	if u, err := url.Parse(base); lost && base != "" && err == nil {
+		at, lost = u, false
+	}
+	addr, _ := serverAddress(servers, at, lost)
+	return addr
 }
 
 // callAPI sends one GET to the API for an operation, with args as its path and query parameters.
@@ -462,7 +534,7 @@ func (s *Session) callAPI(ctx context.Context, c Call, name string, args map[str
 	if strings.ContainsAny(path, "{}") {
 		return fail("tool_error", "the path still has a parameter with no value: "+clip(path, 200))
 	}
-	target := s.api.base + path
+	target := op.base + path
 	if s.cred != nil && s.cred.Query != "" {
 		query.Set(s.cred.Query, s.cred.Value)
 	}

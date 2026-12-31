@@ -190,6 +190,20 @@ func printStatus(w io.Writer, s stats.Stats, n int, now time.Time) {
 		}
 		fmt.Fprintf(w, "pace     %s at once with the model · tokens a second by how many: %s · measured %s\n", plural(p.Lanes, "test"), strings.Join(r, ", "), ago(now, p.At))
 	}
+	if x := s.Spare; x != nil {
+		line := plural(x.Cores, "core") + " at work"
+		if x.Cores == 0 && x.Targets > 0 && x.Resting+x.Broken == x.Targets {
+			line = "idle, with nothing new to find in this build"
+		}
+		if x.Alone > 0 {
+			line += fmt.Sprintf(" · %d at most: the model writes %.1f tokens a second beside them, %.1f alone", x.May, x.With, x.Alone)
+		}
+		line += fmt.Sprintf(" · %d inputs tried on %s", x.Runs, plural(x.Targets, "rule"))
+		if x.Broken > 0 {
+			line += fmt.Sprintf(" · %d BROKEN, see spare/found in the lab's state", x.Broken)
+		}
+		fmt.Fprintf(w, "spare    %s\n", line)
+	}
 	if d := s.Daily; d != nil {
 		fmt.Fprintf(w, "daily    %s of %s checked in the last day, %d answered · %d of %s that worked before worked again · %d to test again for it · last %s\n",
 			thousands(int64(d.Checked)), plural(d.Servers, "server"), d.Answered, d.Worked, plural(d.Repeated, "call"), d.Changed, ago(now, d.Last))

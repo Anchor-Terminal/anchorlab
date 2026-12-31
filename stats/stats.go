@@ -63,6 +63,7 @@ type Stats struct {
 	// Pace is how many tests go on at once with a model and what was measured to say so, nil on a box
 	// that hasn't measured
 	Pace       *Pace  `json:"pace,omitempty"`
+	Spare      *Spare `json:"spare,omitempty"`      // what the spare cores do, nil when their service hasn't run
 	Benching   string `json:"benching,omitempty"`   // the model the harness is benching now, asked for through the inbox
 	Evaluating string `json:"evaluating,omitempty"` // the model the harness is evaluating now (package eval)
 	Deciding   string `json:"deciding,omitempty"`   // the decision model going through the ask set now
@@ -118,6 +119,44 @@ type Pace struct {
 	At    time.Time `json:"at"`
 	// Rates are the tokens a second all of them write together: with one, with two, and so on
 	Rates []float64 `json:"rates"`
+}
+
+// Spare is what the spare cores do: they fuzz the lab's own code (cmd/anchor-lab/spare.go).
+type Spare struct {
+	Cores   int       `json:"cores"`           // at work now
+	May     int       `json:"may"`             // how many the box measured they can be before the model feels it
+	Most    int       `json:"most"`            // and how many they'd be at most
+	At      time.Time `json:"at"`              // when the service last said so
+	Alone   float64   `json:"alone,omitempty"` // the model's tokens a second with them idle
+	With    float64   `json:"with,omitempty"`  // and with May of them at work
+	Targets int       `json:"targets"`         // rules the code has to keep
+	Resting int       `json:"resting"`         // of those, the ones that found nothing new for a while
+	Broken  int       `json:"broken"`          // and the ones an input broke, for a person to look at
+	Runs    int64     `json:"runs"`            // inputs tried on this build
+}
+
+func spareNow(state string, now time.Time) *Spare {
+	w, ok := journal.LoadSpareWork(state)
+	if !ok {
+		return nil
+	}
+	out := &Spare{Cores: max(0, w.Cores), Most: max(0, w.Most), At: w.At.UTC(), Targets: len(w.Tasks)}
+	if now.Sub(w.At) > time.Minute {
+		out.Cores = 0 // it isn't running
+	}
+	if s, ok := journal.LoadSpare(state); ok && !s.Trial {
+		out.May, out.Alone, out.With = max(0, s.Cores), s.Alone, s.With
+	}
+	for _, t := range w.Tasks {
+		out.Runs += t.Runs
+		switch {
+		case t.Found > 0:
+			out.Broken++
+		case t.Rest.After(now):
+			out.Resting++
+		}
+	}
+	return out
 }
 
 func paceNow(state string) *Pace {
@@ -429,7 +468,7 @@ func Collect(c Config) Stats {
 			s.Beside = append(s.Beside, c)
 		}
 	}
-	s.Pace = paceNow(c.State)
+	s.Pace, s.Spare = paceNow(c.State), spareNow(c.State, t)
 	s.System = system(c)
 	if s.Model != "" {
 		up := modelUp(c.ModelURL)

@@ -44,6 +44,19 @@ fi
 install -o root -g root -m 0755 "$here/anchor-lab" /usr/local/bin/anchor-lab.new
 mv -f /usr/local/bin/anchor-lab.new /usr/local/bin/anchor-lab
 install -d -o anchorlab -g anchorlab -m 0750 /var/lib/anchor-lab
+# the fuzz targets the spare cores run: the whole folder in place of the one before, so a target that's
+# gone isn't left behind
+fuzz=/usr/local/lib/anchor-lab/fuzz
+if ls "$here"/fuzz-bin/*.test >/dev/null 2>&1; then
+    install -d -o root -g root -m 0755 /usr/local/lib/anchor-lab
+    rm -rf "$fuzz.new" "$fuzz.old"
+    install -d -o root -g root -m 0755 "$fuzz.new"
+    install -o root -g root -m 0755 "$here"/fuzz-bin/*.test "$fuzz.new/"
+    [ ! -d "$fuzz" ] || mv "$fuzz" "$fuzz.old"
+    mv "$fuzz.new" "$fuzz"
+    rm -rf "$fuzz.old"
+fi
+install -d -o anchorlab -g anchorlab -m 0750 /var/lib/anchor-lab/spare
 install -d -o anchorlab -g anchorlab -m 2770 /var/lib/anchor-lab/inbox
 install -d -o anchorlab -g anchorlab -m 2770 /var/lib/anchor-lab/inbox/keys
 # anchor-lab decide's scores, for the admin page: written by the harness, or by whoever in the group runs one with -here, read by the stats service
@@ -82,6 +95,10 @@ grep -q '^ANCHOR_LAB_CONTEXT=' /etc/anchor-lab/env || cat >>/etc/anchor-lab/env 
 # The most of a model's context the lab uses, in tokens. Empty is 131072.
 ANCHOR_LAB_CONTEXT=
 ENV
+# cores the spare ones' work may use at most: empty for half of them, 0 to turn it off
+grep -q '^ANCHOR_LAB_SPARE=' /etc/anchor-lab/env || cat >>/etc/anchor-lab/env <<'ENV'
+ANCHOR_LAB_SPARE=
+ENV
 # The stats for the site's admin page (anchor-lab-stats.service): the box's own address and a port,
 # and the site's server's address. Left empty, the stats service stays off. Added to an env file
 # from before it existed.
@@ -91,13 +108,20 @@ ANCHOR_LAB_STATS_LISTEN=
 ANCHOR_LAB_STATS_ALLOW=
 ENV
 
-for u in anchor-lab-cell.socket anchor-lab-cell@.service anchor-lab.service anchor-lab-stats.service; do
+for u in anchor-lab-cell.socket anchor-lab-cell@.service anchor-lab.service anchor-lab-spare.service anchor-lab-stats.service; do
     install -o root -g root -m 0644 "$here/systemd/$u" "/etc/systemd/system/$u"
 done
 systemctl daemon-reload
 systemctl enable --now anchor-lab-cell.socket
 systemctl enable anchor-lab.service
 systemctl restart anchor-lab.service
+# the spare cores' work, unless it's turned off
+if [ "$(sed -n 's/^ANCHOR_LAB_SPARE=//p' /etc/anchor-lab/env | tail -n1)" != 0 ] && ls "$fuzz"/*.test >/dev/null 2>&1; then
+    systemctl enable anchor-lab-spare.service
+    systemctl restart anchor-lab-spare.service
+else
+    systemctl disable --now anchor-lab-spare.service 2>/dev/null || true
+fi
 listen="$(sed -n 's/^ANCHOR_LAB_STATS_LISTEN=//p' /etc/anchor-lab/env | tail -n1)"
 allow="$(sed -n 's/^ANCHOR_LAB_STATS_ALLOW=//p' /etc/anchor-lab/env | tail -n1)"
 if [ -n "$listen" ] && [ -n "$allow" ]; then

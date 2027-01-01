@@ -107,8 +107,10 @@ func (d *daily) latest(slug string) journal.Check {
 }
 
 // next is the server that has waited longest, passing over hosts in use, and when it's due. One that's due
-// now has its host taken, so nobody else is given it.
-func (d *daily) next(list []targets.Target) (t targets.Target, due time.Time) {
+// by now has its host taken, so nobody else is given it, and whoever asked gives the host back. Now is the
+// caller's: with a second look at the clock here, a server that fell due between the two was taken and then left for
+// later, and its host stayed in use until the harness stopped.
+func (d *daily) next(list []targets.Target, now time.Time) (t targets.Target, due time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.hosts.mu.Lock()
@@ -121,12 +123,12 @@ func (d *daily) next(list []targets.Target) (t targets.Target, due time.Time) {
 		}
 	}
 	if !have {
-		return t, d.now().Add(time.Minute) // nothing to check, or every host is in use
+		return t, now.Add(time.Minute) // nothing to check, or every host is in use
 	}
 	if !due.IsZero() {
 		due = due.Add(d.every)
 	}
-	if now := d.now(); d.held.After(now) {
+	if d.held.After(now) {
 		return t, d.held
 	} else if !due.After(now) {
 		d.hosts.in[hostOf(t)] = true
@@ -162,7 +164,7 @@ func (d *daily) count(started time.Time, c journal.Check, list []targets.Target)
 // step makes the next check when it's due, and says how long to wait before the one after.
 func (d *daily) step(ctx context.Context, list []targets.Target) time.Duration {
 	start := d.now()
-	t, due := d.next(list)
+	t, due := d.next(list, start)
 	if wait := due.Sub(start); wait > 0 {
 		return min(wait, time.Minute)
 	}

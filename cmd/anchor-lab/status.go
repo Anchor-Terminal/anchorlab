@@ -200,7 +200,7 @@ func printStatus(w io.Writer, s stats.Stats, n int, now time.Time) {
 		}
 		line += fmt.Sprintf(" · %d inputs tried on %s", x.Runs, plural(x.Targets, "rule"))
 		if x.Broken > 0 {
-			line += fmt.Sprintf(" · %d BROKEN, see spare/found in the lab's state", x.Broken)
+			line += fmt.Sprintf(" · %d BROKEN (%s), see spare/found in the lab's state", x.Broken, strings.Join(x.BrokenIn, ", "))
 		}
 		fmt.Fprintf(w, "spare    %s\n", line)
 	}

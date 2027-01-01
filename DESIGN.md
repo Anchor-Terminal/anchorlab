@@ -238,7 +238,11 @@ small, they use the standard library only, and they treat everything above as da
   - *It stops when it has nothing to find.* A target with no new way through the code for half an hour rests for a day.
     So the cores are busy after a deploy and quiet some hours later, which is what's useful and not what fills a graph.
   - *What it finds stays on the box,* in `spare/found`: the input as Go writes one, and what the test said. The stats
-    carry numbers. A target that broke isn't run again until another build.
+    carry numbers, and since 1 January 2027 our own name for a target that broke: the first one that did said only "1 rule
+    broken", and nobody off the box could tell which. A target that broke isn't run again until another build.
+  - *It uses no model.* Vlad, 1 January 2027, of the spare cores' line on the admin page: "i wanted the cpus not to use
+    a loaded model i wanted the cpu to do non model stuff". They never have: the model is only timed beside them, to
+    see that they don't slow it. The line said how fast the model was and not that, so the page says it now.
   - *Rejected:* work made up to raise the number. Heat and noise in a room, and power the GPU could have had.
 - **The program sees what the server said.** A tool's error text and the body of an HTTP error
   come back in the reply's `Error`, which the SDK documents as why the call failed. Before, `Error`
@@ -1260,6 +1264,11 @@ small, they use the standard library only, and they treat everything above as da
     the ten slowest by name, the round that's going and the last eight. `anchor-lab status` says them too.
   - *A test with the model was timed already:* `wallMs` in its result, from the first test on. The site shows it.
   - *The model's lane starts over by itself.* With nothing due it takes the server whose test is oldest.
+  - *A server could be left marked as in use* (found 1 January 2027, from a round that said 3,760 of 1,301 servers and hadn't
+    ended in 16 hours). `next` took a server's host by one look at the clock and `step` went by another, a moment
+    earlier: a server that fell due between the two was taken, left for later and never given back. Nothing checked it
+    again until a restart, so no round could end, and a test with the model that came to that host waited there for
+    good, which is a lane gone each time. Both go by one look now.
   - *A call that fails once in a while is found more often,* four times a day where it was one, and then the
     model tests that server again. A call is tried twice in a check before it counts, as before.
 - **An API's description is read from where it is (22 December 2026).** Of the 100 reviewed listings

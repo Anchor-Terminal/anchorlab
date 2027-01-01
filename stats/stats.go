@@ -133,6 +133,8 @@ type Spare struct {
 	Resting int       `json:"resting"`         // of those, the ones that found nothing new for a while
 	Broken  int       `json:"broken"`          // and the ones an input broke, for a person to look at
 	Runs    int64     `json:"runs"`            // inputs tried on this build
+	// BrokenIn is which those are, by our own names for them: "gateway FuzzFindResponse". The input stays on the box
+	BrokenIn []string `json:"brokenIn,omitempty"`
 }
 
 func spareNow(state string, now time.Time) *Spare {
@@ -152,6 +154,7 @@ func spareNow(state string, now time.Time) *Spare {
 		switch {
 		case t.Found > 0:
 			out.Broken++
+			out.BrokenIn = append(out.BrokenIn, t.Name)
 		case t.Rest.After(now):
 			out.Resting++
 		}

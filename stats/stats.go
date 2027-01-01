@@ -133,7 +133,7 @@ type Spare struct {
 	Alone   float64   `json:"alone,omitempty"` // the model's tokens a second with them idle
 	With    float64   `json:"with,omitempty"`  // and with May of them at work
 	Targets int       `json:"targets"`         // rules the code has to keep
-	Resting int       `json:"resting"`         // of those, the ones that found nothing new for a while
+	Resting int       `json:"resting"`         // of those, the ones that have had their time for now
 	Broken  int       `json:"broken"`          // and the ones an input broke, for a person to look at
 	Runs    int64     `json:"runs"`            // inputs tried on this build
 	// BrokenIn is which those are, by our own names for them: "gateway FuzzFindResponse". The input stays on the box

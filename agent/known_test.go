@@ -30,6 +30,7 @@ func TestKnownTools(t *testing.T) {
 	}
 	defer gateway.AllowLoopbackForTests()()
 	broken, down, extra := true, false, ""
+	find, rates := `{"name":"find"}`, `{"name":"rates"}`
 	var called []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
@@ -47,7 +48,7 @@ func TestKnownTools(t *testing.T) {
 		case "initialize":
 			result = `{"protocolVersion":"2025-06-18","serverInfo":{"name":"known"}}`
 		case "tools/list":
-			result = `{"tools":[{"name":"find"},{"name":"by_id","inputSchema":{"type":"object","properties":{"id":{"type":"string"}}}},{"name":"rates"},{"name":"delete_all"}` + extra + `]}`
+			result = `{"tools":[` + find + `,{"name":"by_id","inputSchema":{"type":"object","properties":{"id":{"type":"string"}}}},` + rates + `,{"name":"delete_all"}` + extra + `]}`
 		case "tools/call":
 			called = append(called, q.Params.Name+q.Params.Args["id"])
 			result = `{"content":[{"type":"text","text":"fine"}]}`
@@ -147,11 +148,31 @@ func TestKnownTools(t *testing.T) {
 	}
 	down = false
 
-	// another list of tools, and the model has all of it
+	// a new tool, and one that's called another way: the model is asked about those two and no others
 	extra = `,{"name":"brand_new"}`
-	if e, m = run(call("find", "by_id:7", "rates", "brand_new")); e.Kept+e.Left != 0 || len(m.heard) != 1 || e.ToolsOK != 4 {
-		t.Errorf("a changed list: asked %d times, %+v", len(m.heard), e)
+	find = `{"name":"find","inputSchema":{"type":"object","properties":{"q":{"type":"string"}}}}`
+	if e, m = run(call("find", "brand_new")); held(e) != "by_id kept, rates kept" || len(m.heard) != 1 || e.ToolsOK != 4 || !strings.Contains(m.heard[0], "work on: find, brand_new.") {
+		t.Errorf("a changed list: asked %d times, held %q, %+v", len(m.heard), held(e), e)
 	}
+	// what's only said about a tool is no reason to ask again about one that answers
+	find = `{"name":"find","description":"Finds things. It's 14:02:11.","inputSchema":{"type":"object","properties":{"q":{"type":"string","description":"what"}}}}`
+	if e, m = run(); e.Kept != 4 || len(m.heard) != 0 {
+		t.Errorf("a reworded tool: asked %d times, held %q", len(m.heard), held(e))
+	}
+	// and is a reason to ask again about one the model gave up on
+	broken, past["rates"] = true, Past{Missed: 2, First: day.Add(-48 * time.Hour), Last: day.Add(-24 * time.Hour)}
+	if e, m = run(); e.Kept != 3 || e.Left != 1 || len(m.heard) != 0 {
+		t.Errorf("one it gave up on: asked %d times, held %q", len(m.heard), held(e))
+	}
+	rates = `{"name":"rates","description":"Rates. Updated 2026-12-02."}`
+	if e, m = run(call("rates")); e.Left != 0 || len(m.heard) == 0 {
+		t.Errorf("one it gave up on that says something new: asked %d times, held %q", len(m.heard), held(e))
+	}
+	rates = `{"name":"rates","description":"Rates. Updated 2026-12-03."}`
+	if e, m = run(); e.Left != 1 || len(m.heard) != 0 {
+		t.Errorf("another date isn't something new: asked %d times, held %q", len(m.heard), held(e))
+	}
+	broken = false
 
 	// and so it has when what it found is four weeks old
 	day = day.Add(keepFor)
@@ -170,6 +191,15 @@ func TestPast(t *testing.T) {
 	p = p.Add(journal.ToolResult{}, at(2)).Add(miss, at(3))
 	if p.held(at(4), false) != journal.HeldLeft || p.held(at(3).Add(leaveFor), false) != "" {
 		t.Errorf("given up for a week: %+v", p)
+	}
+	again := p.Add(miss, at(11))
+	if again.held(at(11).Add(leaveFor), false) != journal.HeldLeft || again.held(at(11).Add(leaveLong), false) != "" {
+		t.Errorf("given up once more, for three weeks: %+v", again)
+	}
+	anew := miss
+	anew.New = true
+	if q := again.Add(anew, at(12)); q.Missed != 1 || q.held(at(13), false) != "" {
+		t.Errorf("a tool that changed starts again: %+v", q)
 	}
 	left := miss
 	left.Held = journal.HeldLeft
@@ -200,5 +230,43 @@ func TestListingLeavesOutWhatAnswered(t *testing.T) {
 	intro := l.intro()
 	if !strings.Contains(intro, "100 the lab will call, and 1 it won't") || strings.Contains(intro, "t001") || !strings.Contains(intro, "## t071 [") {
 		t.Errorf("the first message:\n%.600s", intro)
+	}
+}
+
+// A tool is the same one while it's called the same way, whatever is written beside it.
+func TestLook(t *testing.T) {
+	tool := func(said, schema string) gateway.Tool {
+		return gateway.Tool{Name: "records", Description: said, InputSchema: json.RawMessage(schema)}
+	}
+	const schema = `{"type":"object","required":["title"],"properties":{"title":{"type":"string","description":"Default=today(). i.e. 2027-01-01T22:15:49+01:00"},"kind":{"enum":["a","b"],"default":"a"}}}`
+	was := look(tool("Lists records.", schema))
+	for what, c := range map[string]struct {
+		said, schema string
+		call, words  bool // that's the same
+	}{
+		"a clock in a description": {"Lists records.", strings.ReplaceAll(schema, "22:15:49", "23:07:10"), true, true},
+		"another description":      {"Lists the newest records.", schema, true, false},
+		"another default":          {"Lists records.", strings.ReplaceAll(schema, `"default":"a"`, `"default":"b"`), true, false},
+		"spaces and order":         {"Lists records.", `{"required": ["title"], "properties": {"kind":{"default":"a","enum":["a","b"]}, "title":{"description":"x","type":"string"}}, "type": "object"}`, true, false},
+		"a parameter less":         {"Lists records.", `{"type":"object","required":["title"],"properties":{"kind":{"enum":["a","b"]}}}`, false, false},
+		"another value to choose":  {"Lists records.", strings.ReplaceAll(schema, `["a","b"]`, `["a","c"]`), false, false},
+		"not required any more":    {"Lists records.", strings.ReplaceAll(schema, `["title"]`, `[]`), false, false},
+	} {
+		now := look(tool(c.said, c.schema))
+		if (now.Call == was.Call) != c.call || (now.Said == was.Said) != c.words {
+			t.Errorf("%s: %+v, was %+v", what, now, was)
+		}
+	}
+	if look(tool("x", `{"a`)).Call == look(tool("x", `{"b`)).Call {
+		t.Error("two schemas that aren't JSON are one")
+	}
+	w := works("u", []gateway.Tool{tool("Lists records.", schema)}, nil, time.Time{})
+	if changed(w, []gateway.Tool{tool("Other words.", schema)}) || !changed(w, nil) || !changed(w, []gateway.Tool{{Name: "other"}}) || !changed(w, []gateway.Tool{tool("x", `{}`)}) {
+		t.Error("a list that changed, or one that didn't")
+	}
+	old := w
+	old.Each = nil // from before this was kept
+	if changed(old, []gateway.Tool{tool("Other words.", schema)}) || !changed(old, []gateway.Tool{tool("x", `{}`)}) {
+		t.Error("a file from before")
 	}
 }

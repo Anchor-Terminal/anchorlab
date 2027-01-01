@@ -111,6 +111,7 @@ type ToolResult struct {
 	Refusals int    `json:"refusals,omitempty"` // tries at a tool the lab doesn't call, which the model was told not to call
 	MedianMs int    `json:"medianMs,omitempty"`
 	Held     string `json:"held,omitempty"` // HeldKept or HeldLeft when the model wasn't asked about it, "" when it was
+	New      bool   `json:"new,omitempty"`  // it wasn't on the list at the last test, or is called another way now
 }
 
 // Why a model wasn't asked about a tool in a run (Result.Kept, Result.Left).

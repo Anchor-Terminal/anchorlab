@@ -17,6 +17,9 @@ func FuzzVersions(f *testing.F) {
 	for _, s := range []string{"1.2.3", "^1.2.3-beta.1 || >=2 <3", "1!2.0rc1.post2.dev3+a.b", "~=1.4,!=1.5.*", `python_version < "3.9" and (extra == 'x' or "a" in os_name)`, "name[a,b]>=1 ; x", "name @ https://x"} {
 		f.Add(s, "1.2.3")
 	}
+	// two of the same release, which is where comparing them is hard and chance seldom goes
+	f.Add("1.2.3-alpha.beta", "1.2.3-alpha.1")
+	f.Add("2.0rc1.post2.dev3+a.b", "2.0rc1.dev3+a.1")
 	f.Fuzz(func(t *testing.T, a, b string) {
 		if v, ok := parseSemver(a); ok {
 			if w, ok := parseSemver(b); ok && v.compare(w) != -w.compare(v) {

@@ -50,6 +50,7 @@ import (
 	"github.com/Anchor-Terminal/anchorlab/journal"
 	"github.com/Anchor-Terminal/anchorlab/judge"
 	"github.com/Anchor-Terminal/anchorlab/pen"
+	"github.com/Anchor-Terminal/anchorlab/prose"
 	"github.com/Anchor-Terminal/anchorlab/seal"
 	"github.com/Anchor-Terminal/anchorlab/stats"
 	"github.com/Anchor-Terminal/anchorlab/targets"
@@ -367,8 +368,14 @@ func run(args []string) error {
 		}
 	}
 	// the paragraphs the site asked for, a few between two tests (package prose)
-	writes := func(ctx context.Context, o agent.Options, n int) int {
-		return writeAsked(ctx, o.Brain, o.Model, *state, n, func(ev string, fields map[string]any) { j.Event("", ev, fields) })
+	writes := func(ctx context.Context, n int, sides ...agent.Options) int {
+		var bs []prose.Brain
+		for _, o := range sides {
+			if o.Brain != nil {
+				bs = append(bs, o.Brain)
+			}
+		}
+		return writeAsked(ctx, bs, o.Model, *state, n, func(ev string, fields map[string]any) { j.Event("", ev, fields) })
 	}
 	j.Event("", "harness.start", map[string]any{"harness": version, "model": o.Model, "targets": *list})
 	var told time.Time // the list whose dropped servers are in the journal
@@ -403,7 +410,7 @@ func run(args []string) error {
 		use(current())
 		if err == nil && *asks && !*once && *only == "" && o.Brain != nil {
 			sameLane.recipes(ctx, o.Brain, o.Model, f.Targets, sameMakes)
-			writes(ctx, o, writeMost)
+			writes(ctx, writeMost, o)
 		}
 		if err == nil && localLane != nil && o.Brain != nil {
 			localLane.recipes(ctx, o.Brain, o.Model, f.Local, localMakes)
@@ -479,7 +486,7 @@ func run(args []string) error {
 				if lane == 0 {
 					if so := sides[0]; recipesNow && *asks && so.Brain != nil {
 						sameLane.recipes(ctx, so.Brain, so.Model, f.Targets, sameMakes)
-						writes(ctx, so, writeMost)
+						writes(ctx, writeMost, so)
 					}
 					if so := sides[0]; recipesNow && localLane != nil && so.Brain != nil {
 						localLane.recipes(ctx, so.Brain, so.Model, f.Local, localMakes)
@@ -529,21 +536,10 @@ func run(args []string) error {
 				gate.tested(retestQueued(f.Targets))
 			}
 			if ran == 0 && ctx.Err() == nil {
-				// nothing asked for either: a server's next test early, so the lab isn't idle
+				// nothing asked for either: the time goes to paragraphs, and when none wait the model rests
 				ran := 0
-				if err == nil {
-					ran = all(func(list []targets.Target) (none targets.Target, ok, wait bool) {
-						if begun > 0 && len(last.due(list, model, time.Now())) > ongoing() {
-							return none, false, false
-						}
-						if t, ok := last.early(free(list), model, time.Now()); ok {
-							return started(t)
-						}
-						return none, false, false
-					})
-				}
-				if ran == 0 && o.Brain != nil {
-					ran = writes(ctx, o, writeMost) // nothing to test at all: the time goes to paragraphs
+				if o.Brain != nil {
+					ran = writes(ctx, writeMost*len(sides), sides...)
 				}
 				if ran == 0 {
 					sleep(ctx, time.Minute)

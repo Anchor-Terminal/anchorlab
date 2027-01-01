@@ -112,7 +112,7 @@ func TestScheduleSettled(t *testing.T) {
 		{"all answered twice", tests(3*days, "abc", "abc"), worked, false, false, week + time.Hour}, // as long as its one check vouches
 		{"all answered once", tests(3*days, "abc"), worked, false, false, 3 * days},
 		{"all answered twice in one day", tests(time.Hour, "abc", "abc"), worked, false, false, 3 * days},
-		{"all answered twice, and a call errors now", tests(3*days, "abc", "abc"), journal.Check{Status: "ok", Tools: 3, Repeated: 3, Worked: 2, Changed: true}, false, false, time.Hour},
+		{"all answered twice, and a call errors now", tests(3*days, "abc", "abc"), journal.Check{Status: "ok", Tools: 3, Repeated: 3, Worked: 2, Changed: true}, false, false, days},
 		{"all of an index server's answered twice", tests(3*days, "abc", "abc"), worked, false, true, week + time.Hour},
 		{"one more tool than before", tests(days, "ab", "ab", "ab", "abc"), worked, false, false, 3 * days},
 		{"none answered", tests(days, "", "", ""), worked, false, false, week},
@@ -120,7 +120,7 @@ func TestScheduleSettled(t *testing.T) {
 		{"no check since the last test", tests(days, "ab", "ab", "ab"), worked, true, false, days},
 		{"a check with no calls to make again", tests(days, "ab", "ab", "ab"), journal.Check{Status: "ok", Tools: 3}, false, false, days},
 		{"a check that couldn't open it", tests(days, "ab", "ab", "ab"), journal.Check{Status: "unreachable"}, false, false, days},
-		{"a check that found it changed", tests(days, "ab", "ab", "ab"), journal.Check{Status: "ok", Tools: 3, Repeated: 2, Worked: 1, Changed: true}, false, false, time.Hour},
+		{"a check that found it changed", tests(days, "ab", "ab", "ab"), journal.Check{Status: "ok", Tools: 3, Repeated: 2, Worked: 1, Changed: true}, false, false, days},
 		{"one of the index's", tests(days, "ab", "ab", "ab"), worked, false, true, week},
 	} {
 		last := c.runs[len(c.runs)-1].Ended
@@ -146,8 +146,7 @@ func TestScheduleSettled(t *testing.T) {
 	}
 }
 
-// While the round goes on seeing every call work, the model is back after twice -retest, and a lab with
-// nothing due doesn't spend the time on a server the round vouches for.
+// While the round goes on seeing every call work, the model is back after twice -retest.
 func TestScheduleLeavesItToTheRound(t *testing.T) {
 	const week, days = 7 * 24 * time.Hour, 24 * time.Hour
 	t0 := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
@@ -158,12 +157,9 @@ func TestScheduleLeavesItToTheRound(t *testing.T) {
 	}
 	c := journal.Check{At: t0.Add(13 * days), Status: "ok", Tools: 1, Repeated: 1, Worked: 1}
 	s.check = func(string) journal.Check { return c }
-	one, now := targets.Target{Slug: "s"}, t0.Add(13*days+time.Hour)
+	one := targets.Target{Slug: "s"}
 	if at := s.dueAt(one, "m"); !at.Equal(t0.Add(2 * week)) {
 		t.Errorf("due %v after its last test, want 14 days", at.Sub(t0))
-	}
-	if x, ok := s.early([]targets.Target{one}, "m", now); ok {
-		t.Errorf("%s was tested early, and the round vouches for it", x.Slug)
 	}
 	if at := s.dueAt(one, "another"); !at.IsZero() {
 		t.Error("another model's first test waited on this one's")
@@ -172,13 +168,9 @@ func TestScheduleLeavesItToTheRound(t *testing.T) {
 	if at := s.dueAt(one, "m"); at.After(c.At) {
 		t.Errorf("a call errors and the model is due %v, want at once", at)
 	}
-	if _, ok := s.early([]targets.Target{one}, "m", now); !ok {
-		t.Error("a server with a call that errors can't be tested early")
-	}
 }
 
-// What's known of a server's tools goes with the model, the list and the key, and a server whose last test
-// left the model nothing to do isn't tested early.
+// What's known of a server's tools goes with the model and the key, and a tool that changed starts again.
 func TestSchedulePast(t *testing.T) {
 	t0 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	r := journal.Result{Slug: "s", Task: "explore", Model: "m", Status: "ok", Outcome: "partial", Ended: t0, Tools: 2, ToolsOK: 1, Calls: 4, Errors: 3, Turns: 3, SchemaBytes: 100,
@@ -194,23 +186,16 @@ func TestSchedulePast(t *testing.T) {
 	if s.past("s", "m", true) != nil || s.past("s", "other", false) != nil || s.past("x", "m", false) != nil {
 		t.Error("another model, a key or another server knows none of it")
 	}
-	list := []targets.Target{{Slug: "s"}}
-	if _, ok := s.early(list, "m", t0.Add(3*24*time.Hour)); !ok {
-		t.Error("a tool without an answer is worth an early test")
-	}
 	r.Ended, r.Turns, r.Kept, r.Left = t0.Add(3*24*time.Hour), 0, 1, 1
 	r.PerTool = []journal.ToolResult{{Name: "a", Calls: 1, OK: 1, Held: journal.HeldKept}, {Name: "b", Calls: 1, Errors: 1, Held: journal.HeldLeft}}
 	s.note(r)
-	if _, ok := s.early(list, "m", t0.Add(5*24*time.Hour)); ok {
-		t.Error("tested early with nothing for the model to do")
-	}
 	if p := s.past("s", "m", false); p["b"].Missed != 2 || !p["a"].Answered.Equal(t0.Add(24*time.Hour)) {
 		t.Errorf("a test with no model changed what the model knows: %+v", p)
 	}
 	r.SchemaBytes, r.Turns = 101, 2
-	r.PerTool = []journal.ToolResult{{Name: "b", Calls: 3, Errors: 3}}
+	r.PerTool = []journal.ToolResult{{Name: "b", Calls: 3, Errors: 3, New: true}}
 	s.note(r)
-	if p := s.past("s", "m", false); len(p) != 1 || p["b"].Missed != 1 {
-		t.Errorf("a changed list starts again: %+v", p)
+	if p := s.past("s", "m", false); p["b"].Missed != 1 || p["a"].Answered.IsZero() {
+		t.Errorf("one tool changed, and the other is as it was: %+v", p)
 	}
 }

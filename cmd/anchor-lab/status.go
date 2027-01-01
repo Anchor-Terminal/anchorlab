@@ -193,7 +193,7 @@ func printStatus(w io.Writer, s stats.Stats, n int, now time.Time) {
 	if x := s.Spare; x != nil {
 		line := plural(x.Cores, "core") + " at work"
 		if x.Cores == 0 && x.Targets > 0 && x.Resting+x.Broken == x.Targets {
-			line = "idle, with nothing new to find in this build"
+			line = "resting: every rule has had its time on this build, and gets ten minutes of a core a day"
 		}
 		if x.Alone > 0 {
 			line += fmt.Sprintf(" · %d at most: the model writes %.1f tokens a second beside them, %.1f alone", x.May, x.With, x.Alone)

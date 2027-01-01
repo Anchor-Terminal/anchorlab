@@ -64,10 +64,19 @@ func TestSpareTurns(t *testing.T) {
 	if x := at["FuzzDies"]; x.Found != 0 || !x.Rest.After(time.Now()) {
 		t.Errorf("one that was killed isn't a broken rule, and waits: %+v", x)
 	}
-	at["FuzzDull"].Quiet = int(spareQuiet.Seconds())
-	s.turn(ctx, at["FuzzDull"], 4, false)
-	if x := at["FuzzDull"]; x.Runs != 1000 || x.Rest.Before(time.Now().Add(spareRest-time.Minute)) {
-		t.Errorf("nothing new for half an hour is a day's rest: %+v", x)
+	// a target gets an hour of a core for a new program, a day's rest, and ten minutes after it
+	dull := at["FuzzDull"]
+	if dull.Due != int(spareFirst.Seconds()) {
+		t.Errorf("a new program: %+v", dull)
+	}
+	s.turn(ctx, dull, 4, false)
+	if dull.Runs != 1000 || !dull.Rest.IsZero() {
+		t.Errorf("its time isn't up: %+v", dull)
+	}
+	dull.CoreSecs = dull.Due
+	s.turn(ctx, dull, 4, false)
+	if dull.Runs != 2000 || dull.Rest.Before(time.Now().Add(spareRest-time.Minute)) || dull.Due != dull.CoreSecs+int(spareAgain.Seconds()) {
+		t.Errorf("its time is up: %+v", dull)
 	}
 
 	// what's left is the good one, whose turn ends when the cores are wanted
@@ -76,10 +85,9 @@ func TestSpareTurns(t *testing.T) {
 	}
 	journal.SaveSpare(s.state, journal.Spare{Cores: 4, At: time.Now()})
 	go func() { time.Sleep(300 * time.Millisecond); journal.HoldSpare(s.state, true) }()
-	at["FuzzGood"].Quiet = 99
 	began := time.Now()
 	s.turn(ctx, at["FuzzGood"], 4, false)
-	if x := at["FuzzGood"]; time.Since(began) > 10*time.Second || x.Runs != 500 || x.Quiet > 1 || x.Found != 0 {
+	if x := at["FuzzGood"]; time.Since(began) > 10*time.Second || x.Runs != 500 || !x.Rest.IsZero() || x.Found != 0 {
 		t.Errorf("held after %v: %+v", time.Since(began), x)
 	}
 
@@ -96,6 +104,27 @@ func TestSpareTurns(t *testing.T) {
 		if x.Found != 0 {
 			t.Errorf("a new build is still broken: %+v", x)
 		}
+	}
+}
+
+// A target is never given more time than it has left, and the cores it has count.
+func TestSpareTime(t *testing.T) {
+	s := newSpare(t)
+	os.WriteFile(filepath.Join(s.dir, "gateway.test"), []byte("#!/bin/sh\ncase \"$*\" in *-test.list*) echo FuzzGood ;; *) echo \"$*\" >> asked; sleep 1.2 ;; esac\n"), 0o755)
+	if err := s.load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.fixed, s.slice = true, 10*time.Minute
+	x := &s.work.Tasks[0]
+	x.CoreSecs = x.Due - 80
+	s.turn(context.Background(), x, 4, false)
+	if x.CoreSecs != x.Due-76 {
+		t.Errorf("a second of four cores is %d seconds of one", x.CoreSecs-(x.Due-80))
+	}
+	s.turn(context.Background(), x, 4, true)
+	b, _ := os.ReadFile(filepath.Join(s.state, "spare", "run", "gateway", "asked"))
+	if got := string(b); !strings.Contains(got, "-test.fuzztime=20s") || !strings.Contains(got, "-test.fuzztime=600s") {
+		t.Errorf("asked for %s", got)
 	}
 }
 

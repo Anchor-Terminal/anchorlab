@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"regexp"
 	"sort"
 	"time"
 
@@ -26,7 +27,7 @@ const (
 // first call that worked. A change tool's dry run is kept apart, and so is the last call of a tool that
 // never answered: the daily round makes neither, and the next test does (known.go).
 func works(url string, tools []gateway.Tool, calls []gateway.Call, at time.Time) journal.Works {
-	w := journal.Works{URL: url, Made: at, Tools: map[string]json.RawMessage{}, List: fingerprint(tools),
+	w := journal.Works{URL: url, Made: at, Tools: map[string]json.RawMessage{}, List: fingerprint(tools), Each: looks(tools),
 		Dry: map[string]json.RawMessage{}, Tried: map[string]json.RawMessage{}}
 	reads, dry := readOnly(tools), map[string]bool{}
 	for _, t := range tools {
@@ -109,6 +110,81 @@ func fingerprint(tools []gateway.Tool) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// look is a tool as it's listed now. How it's called is its schema without the text in it: an API that writes the
+// time into a parameter's description was another list every time it was read, and was tested from nothing
+// every six hours. What's said about it is all of its text with the digits taken out, for the same reason.
+func look(t gateway.Tool) journal.ToolLook {
+	hash := func(s string) string {
+		sum := sha256.Sum256([]byte(s))
+		return hex.EncodeToString(sum[:6])
+	}
+	call := string(t.InputSchema)
+	var v any
+	if json.Unmarshal(t.InputSchema, &v) == nil {
+		b, _ := json.Marshal(textless(v, false))
+		call = string(b)
+	}
+	return journal.ToolLook{Call: hash(call), Said: hash(digits.ReplaceAllString(t.Description+"\n"+string(t.InputSchema), "0"))}
+}
+
+var digits = regexp.MustCompile(`[0-9]+`)
+
+// textless is a schema without what's only there to be read. names says the keys of this object are names the
+// server chose, such as a parameter called title, and all of them stay.
+func textless(v any, names bool) any {
+	switch v := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, x := range v {
+			switch k {
+			case "description", "title", "examples", "example", "default", "$comment":
+				if !names {
+					continue
+				}
+			case "enum", "const": // values, whatever they look like
+				if !names {
+					out[k] = x
+					continue
+				}
+			}
+			out[k] = textless(x, !names && (k == "properties" || k == "patternProperties" || k == "$defs" || k == "definitions"))
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, x := range v {
+			out[i] = textless(x, false)
+		}
+		return out
+	}
+	return v
+}
+
+func looks(tools []gateway.Tool) map[string]journal.ToolLook {
+	out := make(map[string]journal.ToolLook, len(tools))
+	for _, t := range tools {
+		out[t.Name] = look(t)
+	}
+	return out
+}
+
+// changed says the list isn't the one the last explore saw: a tool came, went or is called another way.
+func changed(w journal.Works, tools []gateway.Tool) bool {
+	if w.Each == nil {
+		return w.List != fingerprint(tools)
+	}
+	now := looks(tools)
+	if len(now) != len(w.Each) {
+		return true
+	}
+	for name, l := range now {
+		if was, ok := w.Each[name]; !ok || was.Call != l.Call {
+			return true
+		}
+	}
+	return false
+}
+
 // Check opens one server with no model (for a plain API, reads its description) and makes the calls that
 // worked in its last explore again (DESIGN.md, "Every server, every day"). ok is false when the check was cut short by the
 // harness stopping, and says nothing about the server.
@@ -132,7 +208,7 @@ func Check(ctx context.Context, o Options, t targets.Target) (c journal.Check, o
 		c = journal.Check{Status: "ok", Tools: len(tools)}
 		keepList(o, t.Slug, sess.URL, tools)
 		if w, had := o.Journal.LoadWorks(t.Slug, sess.URL); had { // for an API, the address its description gives
-			c.Changed = w.List != fingerprint(tools)
+			c.Changed = changed(w, tools)
 			repeat(run, sess, w, readOnly(tools), &c)
 		}
 		if ctx.Err() != nil {

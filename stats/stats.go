@@ -1018,6 +1018,10 @@ func (sv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sv.ask(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/write" {
+		sv.write(w, r)
+		return
+	}
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
 		http.Error(w, "GET", http.StatusMethodNotAllowed)

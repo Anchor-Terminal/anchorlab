@@ -14,7 +14,8 @@ private bench set.
 - The formats are contracts with the site: `anchor-lab-result/1` (`journal/journal.go`),
   `anchor-lab-stats/1` (`stats/stats.go`), `anchor-lab-targets/1` (`targets/targets.go`),
   `anchor-lab-judge/1` and `anchor-lab-verdict/1` (`judge/judge.go`), `anchor-lab-ask/1` and
-  `anchor-lab-answer/1` (`ask/ask.go`), `anchor-lab-same/1` (`same/same.go`). A change
+  `anchor-lab-answer/1` (`ask/ask.go`), `anchor-lab-same/1` (`same/same.go`),
+  `anchor-lab-write/1` and `anchor-lab-written/1` (`prose/prose.go`). A change
   to what a field means is a new version, and the site's side changes in the same breath.
 - A stranger's text goes to a model's server through `plain/` and no other way: `brain` and `ask` do
   it on the way out, and `TestEveryWayToAskAModel` fails when code asks a model somewhere new. A
@@ -22,9 +23,10 @@ private bench set.
 - Code that reads what a stranger sent has a rule in a `fuzz_test.go` beside it, and only there: the box's
   spare cores run those files' targets (`cmd/anchor-lab/spare.go`).
 - What leaves the box in a result or the stats is numbers and words from fixed lists. A field that
-  would carry a tool's description, an error message or a model's words doesn't go in either. The
-  one exception is a run's transcript, sent signed to the site on request for an admin to read,
-  and kept nowhere off the box.
+  would carry a tool's description, an error message or a model's words doesn't go in either. There
+  are two exceptions. A run's transcript is sent signed to the site on request for an admin to read,
+  and kept nowhere off the box. And the paragraphs about listings (`prose/`) are a model's words, from
+  facts the site sent and nothing else: no stranger's text ever goes into that prompt.
 - A key we're given for a server is sealed to the box (`seal/`) and opened only by the harness.
   Never write one in plain text in a file, a log, a test fixture or a command, and never let the
   model, a program or a result see it.

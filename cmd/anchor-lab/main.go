@@ -352,6 +352,10 @@ func run(args []string) error {
 			gate.ran(evalQueued(ctx, j, *state, *sock, *unsafeCells, *modelURL, *maxTokens, *modelWait, *temperature, limit))
 		}
 	}
+	// the paragraphs the site asked for, a few between two tests (package prose)
+	writes := func(ctx context.Context, o agent.Options, n int) int {
+		return writeAsked(ctx, o.Brain, o.Model, *state, n, func(ev string, fields map[string]any) { j.Event("", ev, fields) })
+	}
 	j.Event("", "harness.start", map[string]any{"harness": version, "model": o.Model, "targets": *list})
 	var told time.Time // the list whose dropped servers are in the journal
 	for root.Err() == nil {
@@ -385,6 +389,7 @@ func run(args []string) error {
 		use(current())
 		if err == nil && *asks && !*once && *only == "" && o.Brain != nil {
 			sameLane.recipes(ctx, o.Brain, o.Model, f.Targets, sameMakes)
+			writes(ctx, o, writeMost)
 		}
 		one := func(o agent.Options, t targets.Target) {
 			for _, r := range explore(ctx, o, t) {
@@ -457,6 +462,7 @@ func run(args []string) error {
 				if lane == 0 {
 					if so := sides[0]; recipesNow && *asks && so.Brain != nil {
 						sameLane.recipes(ctx, so.Brain, so.Model, f.Targets, sameMakes)
+						writes(ctx, so, writeMost)
 					}
 					recipesNow = true
 				}
@@ -515,6 +521,9 @@ func run(args []string) error {
 						}
 						return none, false, false
 					})
+				}
+				if ran == 0 && o.Brain != nil {
+					ran = writes(ctx, o, writeMost) // nothing to test at all: the time goes to paragraphs
 				}
 				if ran == 0 {
 					sleep(ctx, time.Minute)

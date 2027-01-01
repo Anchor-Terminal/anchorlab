@@ -229,6 +229,20 @@ type Session struct {
 	// tests of listed servers set it. The evaluation's own calls to Anchor Terminal don't: there the
 	// model reads the answer, and what it's marked for is its reading.
 	ReadAnswers bool
+
+	// Sealed says the server is this run's own copy, in a pen with nothing outside it to reach (package
+	// pen), so every tool it has may be called for real: a file it deletes is one the lab made for it. Only
+	// what runs servers in pens sets it, after the walls have been tried, and for any other address it does
+	// nothing.
+	Sealed bool
+}
+
+// SealedHost ends the address of a server in a pen. Nothing on the internet can have such a name (RFC 6761).
+const SealedHost = ".pen.invalid"
+
+func (s *Session) sealed() bool {
+	u, err := url.Parse(s.URL)
+	return s.Sealed && err == nil && strings.HasSuffix(u.Hostname(), SealedHost)
 }
 
 // spoke says whether the server has turned down a call to this tool in its own words.
@@ -805,7 +819,7 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 		c.Tool = "" // a name the server never listed isn't written down as one of its tools
 		return fail("refused", "no such tool on this server: "+clip(name, 96))
 	}
-	if ok, why := Callable(t); !ok {
+	if ok, why := Callable(t); !ok && !s.sealed() {
 		if s.api != nil {
 			why = "it isn't a GET, or its name says it changes something, and the lab sends nothing that could"
 		}
@@ -821,7 +835,7 @@ func (s *Session) CallTool(ctx context.Context, name string, args json.RawMessag
 	if json.Unmarshal(args, &obj) != nil {
 		return fail("refused", "the arguments have to be a JSON object")
 	}
-	if DryRun(t) {
+	if DryRun(t) && !s.sealed() {
 		// a change tool is only ever called in its dry run, set here whatever the program sent
 		if obj == nil {
 			obj = map[string]json.RawMessage{}

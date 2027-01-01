@@ -12,6 +12,8 @@ What we most want to hear about:
   that changes something, or stop working;
 - text that reaches a model as anything but plain words (`plain/`);
 - a program that gets out of its cell (`cell/`, `systemd/anchor-lab-cell@.service`);
+- a server that gets out of its pen, or a package that puts a file or runs a line outside one (`pen/`, `pkgs/`,
+  `systemd/anchor-lab-pen@.service`);
 - a key we hold for a server showing up in a prompt, a program, a result or a log (`seal/`,
   `gateway/`);
 - a request the stats service acts on that the site didn't sign (`stats/`).

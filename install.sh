@@ -108,11 +108,19 @@ ANCHOR_LAB_STATS_LISTEN=
 ANCHOR_LAB_STATS_ALLOW=
 ENV
 
-for u in anchor-lab-cell.socket anchor-lab-cell@.service anchor-lab.service anchor-lab-spare.service anchor-lab-stats.service; do
+# what a pen sees as the root of the machine: folders with nothing in them, for its unit to put the system's
+# programs in. It's made anew, so nothing is ever in it
+pen=/usr/local/lib/anchor-lab/pen-root
+install -d -o root -g root -m 0755 /usr/local/lib/anchor-lab
+rm -rf "$pen"
+install -d -o root -g root -m 0755 "$pen" "$pen"/usr "$pen"/bin "$pen"/lib "$pen"/lib64 "$pen"/etc "$pen"/proc "$pen"/sys "$pen"/dev "$pen"/run "$pen"/tmp "$pen"/var
+for u in anchor-lab-cell.socket anchor-lab-cell@.service anchor-lab-pen.socket anchor-lab-pen@.service anchor-lab.service anchor-lab-spare.service anchor-lab-stats.service; do
     install -o root -g root -m 0644 "$here/systemd/$u" "/etc/systemd/system/$u"
 done
 systemctl daemon-reload
 systemctl enable --now anchor-lab-cell.socket
+systemctl enable anchor-lab-pen.socket
+systemctl restart anchor-lab-pen.socket # a change to it isn't taken up by a socket that's open
 systemctl enable anchor-lab.service
 systemctl restart anchor-lab.service
 # the spare cores' work, unless it's turned off
@@ -151,6 +159,7 @@ echo "  follow it:   tail -f /var/lib/anchor-lab/events/\$(date -u +%F).ndjson  
 echo "  how it goes: anchor-lab status   (no sudo once you're in the anchorlab group)"
 echo "  the box's key: $(/usr/local/bin/anchor-lab boxkey -key /etc/anchor-lab/box.key -pub /etc/anchor-lab/box.pub | sed 's/.*: //')"
 echo "    the admin page's Lab tab shows the same fingerprint beside \"Keys we hold\": check they match"
+command -v python3 >/dev/null || echo "  no python3: the servers that run on their user's own machine aren't tested until there is (apt install python3 git)"
 [ -z "$operator" ] || echo "  added $operator to the anchorlab and systemd-journal groups: log in again, and the lab and its logs need no sudo from then on"
 echo
 echo "Still to do by hand, once (README.md has each line):"

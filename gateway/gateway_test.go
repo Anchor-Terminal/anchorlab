@@ -182,14 +182,18 @@ func TestNothingAllowsLoopback(t *testing.T) {
 	})
 }
 
-// OpenWith skips the address check, so only the bench, whose client answers from servers in this
-// process, may call it.
+// OpenWith skips the address check, so only two may call it: the bench, whose client answers from servers in
+// this process, and package local, whose client is a pen and has no other way to go.
 func TestOpenWithOnlyInBench(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "local", "local.go"))
+	if err != nil || bytes.Count(b, []byte("OpenWith(")) != 1 || !bytes.Contains(b, []byte("OpenWith(ctx, pen.URL(")) || !bytes.Contains(b, []byte("Transport: u.pen}")) {
+		t.Errorf("package local opens a session to something other than a pen (%v)", err)
+	}
 	filepath.WalkDir("..", func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
 			return nil
 		}
-		if b, _ := os.ReadFile(p); bytes.Contains(b, []byte("OpenWith(")) && filepath.Base(p) != "gateway.go" && p != filepath.Join("..", "bench", "bench.go") {
+		if b, _ := os.ReadFile(p); bytes.Contains(b, []byte("OpenWith(")) && filepath.Base(p) != "gateway.go" && p != filepath.Join("..", "bench", "bench.go") && p != filepath.Join("..", "local", "local.go") {
 			t.Errorf("%s opens sessions over a client of its own", p)
 		}
 		return nil

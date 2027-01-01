@@ -54,7 +54,11 @@ private bench set.
   (trixie, then trixie-backports) and nothing else unless there's no way round it: no third-party
   apt repositories, no install scripts piped to a shell, no pip, npm or snap, no downloaded
   binaries. When something has to come from elsewhere, DESIGN.md says what and why. Today that's
-  llama.cpp, built from its source, and the model files from Hugging Face.
+  llama.cpp, built from its source, the model files from Hugging Face, and the packages the lab
+  tests with the Node they run on, which are only ever opened in a pen.
+- Nobody's package is run outside a pen, in a test or by hand on any machine. The tests have made-up ones.
+- `anchor-lab-local/1` (`local/local.go`) and `anchor-lab-local-list/1` (`stats/local.go`), what the pens
+  find, are contracts with the site like the formats above.
 - No sudo, apart from installing (`install.sh`, `models/install.sh`). Running the lab works as an
   ordinary user in the `anchorlab` group: what a person does to a running lab is a file in its
   inbox that the harness acts on as itself. A new command that needs root to use is a design to

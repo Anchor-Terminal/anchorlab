@@ -1,0 +1,86 @@
+# One pen: it runs one server somebody published, which is a stranger's program, and is gone after it.
+# Everything a pen can touch is decided here, by root, in a file. What a pen has:
+#   - the connection it was started with, to the harness, and a network with nothing on it but itself
+#   - a user made for this run and gone after it
+#   - a root folder of its own, which install.sh makes empty: this machine's isn't there to look at. In it
+#     are the system's programs and libraries, read-only, and an empty /etc, which the pen fills with a
+#     name server that knows no names (pen/serve.go)
+#   - a /tmp of its own, in memory and counted against its memory limit, where the package is unpacked
+#   - limits on memory, processes, processor and time
+# It has one thing a cell doesn't: Node writes programs as it runs them, so memory that's both writable
+# and executable isn't refused. A cell doesn't refuse it either, and for the same reason.
+[Unit]
+Description=Anchor lab pen %i
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/local/bin/anchor-lab pen
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+Environment=PATH=/usr/bin:/bin HOME=/tmp TMPDIR=/tmp
+
+DynamicUser=yes
+# the harness runs a program of its own in a pen first, which looks for everything this file says isn't
+# there, and runs nobody's package when it finds something (pen/walls.go)
+# RootDirectory and not TemporaryFileSystem=/, which systemd leaves out without a word when there's a
+# DynamicUser: a program in the pen listed the machine's own folders (1 January 2027, tried under systemd)
+RootDirectory=/usr/local/lib/anchor-lab/pen-root
+MountAPIVFS=yes
+BindReadOnlyPaths=/usr /bin /lib -/lib64 -/etc/ld.so.cache -/etc/alternatives -/etc/ssl/certs -/etc/localtime
+TemporaryFileSystem=/etc:rw,mode=0777,size=1M /usr/local:ro /usr/src:ro /var:ro /run:ro
+InaccessiblePaths=/sys
+BindReadOnlyPaths=/usr/local/bin/anchor-lab
+PrivateTmp=yes
+# only its own processes, but the rest of /proc is there: Node asks it how many processors there are, and
+# fails when it isn't
+ProtectProc=invisible
+
+# the one right it starts with is to answer on the name server's port, in a network of its own. It gives
+# that up before anything of the package's runs (pen.Main)
+PrivateNetwork=yes
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+NoNewPrivileges=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# a call outside the filter fails with an error, which Node and Python get over; the default would kill them
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @reboot @swap @debug @module @raw-io @cpu-emulation @obsolete @keyring
+# the call it gives its one right up with, which can only ever take rights away here
+SystemCallFilter=capset
+UMask=0022
+KeyringMode=private
+
+CPUSchedulingPolicy=batch
+Nice=10
+CPUWeight=20
+MemoryMax=5G
+MemorySwapMax=0
+TasksMax=512
+CPUQuota=400%
+LimitNOFILE=8192
+LimitFSIZE=2G
+LimitCORE=0
+# the harness is done with one long before this; past it the pen is killed whatever it's doing
+RuntimeMaxSec=3600
+TimeoutStopSec=5
+KillMode=control-group
+OOMPolicy=kill

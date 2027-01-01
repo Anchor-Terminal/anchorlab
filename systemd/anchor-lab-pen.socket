@@ -1,0 +1,17 @@
+# The door to the pens. The harness connects here once for each server it runs that's made for its
+# user's own machine, and systemd starts a pen for that connection alone (anchor-lab-pen@.service).
+# Only the harness's user can connect. Installed by install.sh; DESIGN.md has the reasons.
+[Unit]
+Description=Anchor lab: a pen for each connection
+
+[Socket]
+ListenStream=/run/anchor-lab/pen.sock
+SocketUser=anchorlab
+SocketGroup=anchorlab
+SocketMode=0600
+DirectoryMode=0755
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

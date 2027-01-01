@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"time"
 
@@ -47,6 +48,8 @@ type File struct {
 	V       string    `json:"v"`
 	Made    time.Time `json:"made"`
 	Targets []Target  `json:"targets"`
+	// Local is the servers that run on their user's own machine. Optional: a list without it has none.
+	Local []Local `json:"local,omitempty"`
 }
 
 var slugOK = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,79}$`)
@@ -97,6 +100,16 @@ func Load(path string) (f File, dropped int, err error) {
 		keep = append(keep, t)
 	}
 	f.Targets = keep
+	kept := f.Local[:0]
+	for _, l := range f.Local {
+		if CheckLocal(l) != nil || seen[l.Slug] {
+			dropped++
+			continue
+		}
+		seen[l.Slug] = true
+		kept = append(kept, l)
+	}
+	f.Local = kept
 	return f, dropped, nil
 }
 
@@ -154,9 +167,10 @@ func FromPages(first io.Reader, now time.Time, get func(address string) ([]byte,
 		if v != version {
 			return f, errMoved
 		}
-		f.Targets = append(f.Targets, p.Targets...)
+		f.Targets, f.Local = append(f.Targets, p.Targets...), append(f.Local, p.Local...)
 	}
 	sort.Slice(f.Targets, func(i, j int) bool { return f.Targets[i].Slug < f.Targets[j].Slug })
+	sort.Slice(f.Local, func(i, j int) bool { return f.Local[i].Slug < f.Local[j].Slug })
 	return f, err
 }
 
@@ -174,7 +188,11 @@ func onePage(r io.Reader, now time.Time, held map[string]string) (File, string, 
 			Kind    string `json:"kind"`
 			Auth    string `json:"auth"`
 			OpenAPI string `json:"openapi"`
-			Live    struct {
+			// for a server that runs on its user's machine
+			Transports []string        `json:"transports"`
+			Packages   []pkg           `json:"packages"`
+			Connect    json.RawMessage `json:"connect"`
+			Live       struct {
 				MCPTools *probe `json:"mcpTools"`
 			} `json:"live"`
 			MCPTools *probe `json:"mcpTools"`
@@ -207,6 +225,17 @@ func onePage(r io.Reader, now time.Time, held map[string]string) (File, string, 
 		}
 		origin, ok := held[l.Slug]
 		if !ok {
+			// nothing the lab can reach, so its package when it has one
+			if l.Kind == "mcp" && slices.Contains(l.Transports, "stdio") {
+				var how connect
+				json.Unmarshal(l.Connect, &how)
+				if x, ok := localOf(l.Packages, how); ok {
+					x.Slug, x.Name, x.Company = l.Slug, l.Name, l.Company
+					if CheckLocal(x) == nil {
+						f.Local = append(f.Local, x)
+					}
+				}
+			}
 			continue
 		}
 		t := Target{Slug: l.Slug, Name: l.Name, Company: l.Company}

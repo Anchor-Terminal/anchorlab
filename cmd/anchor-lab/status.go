@@ -219,6 +219,18 @@ func printStatus(w io.Writer, s stats.Stats, n int, now time.Time) {
 		}
 	}
 
+	if l := s.Local; l != nil {
+		if l.WallsAt.IsZero() {
+			fmt.Fprintf(w, "local    %s to run in pens, whose walls haven't been tried yet\n", plural(l.Servers, "server"))
+		} else if !l.Walls {
+			fmt.Fprintf(w, "local    NOTHING IS RUN: the pens' walls don't stand (anchor-lab local says why)\n")
+		} else {
+			made := l.Calls
+			fmt.Fprintf(w, "local    %d of %s that run on their user's machine tested in pens · %d start, %d need something a pen hasn't, %d don't · %d of %s right, %d for want of a network\n",
+				l.Tested, plural(l.Servers, "server"), l.Work, l.Need, l.Tested-l.Work-l.Need, made.Right, plural(made.Made, "call"), made.Offline)
+		}
+	}
+
 	if c := s.Current; c != nil && s.Progress != nil {
 		// a tool test runs between two questions only if something's wrong; say both
 		fmt.Fprintf(w, "         evaluating %s, %s\n", s.Progress.Model, progressLine(*s.Progress, now))

@@ -89,6 +89,62 @@ small, they use the standard library only, and they treat everything above as da
   status, `auth`; after two of them with nothing that worked, the gateway stops sending that server
   calls for the run and tells the program why; and a run where every call came back that way has
   status `auth` and outcome `none`, not `failure`.
+- **Servers that run on their user's own machine are run in a pen (1 January 2027).** Vlad: "let's run them
+  segregated, cloned and with no access and test them, I love it! Nobody else does that", and "We can have the
+  local model figure the packages out and the installs and what to test!" Most MCP servers are a package that
+  somebody's computer starts, with that person's files and keys in reach. They have no address, so the
+  lab couldn't test them: 133 listings on the day this was written, and close to a thousand more in the index.
+  This was left open before as needing "a cell of its own kind, with a network". It turned out to need no network.
+  - *Four steps, each in a place of its own.* A package's files are worked out from the registry's data
+    (`pkgs`), fetched from the registry alone and checked by their hash, opened in a pen, and run there (`pen`).
+    The step that has a network runs nothing, and the step that runs something has no network.
+  - *npm and pip aren't used.* Both run strangers' code to install a package, on a machine with a network and with
+    whatever that user can reach. So the harness picks the versions itself. On the 44 PyPI packages listed it picks
+    the same files as pip for all 43 that can be had without compiling. For npm's 89 it can work out 87. 55 came
+    out file for file as npm 10 lists them. The rest differ in where a second copy of something sits, in
+    a version where the Node npm was run with counts, or in files only the package's author needs. So a finished
+    tree is checked by the rule that matters (`tree.check`): every package finds what it asked for, where Node looks.
+  - *No install script is run.* 27 of the 133 bring one. A server that needs its own doesn't start, and the result
+    says how many scripts there were.
+  - *The pen is a cell that expects less.* A new one for each server, started by systemd from a file root wrote: a
+    user made for the run, a network with nothing on it, a root folder with only the system's programs in it, a
+    /tmp in memory, and limits on memory, processor, processes and time (`anchor-lab-pen@.service`). It has one thing
+    a cell doesn't, a name server of its own that knows no names and writes down which were asked for.
+  - *The walls are tried before anything is run.* The first version of that unit had
+    `TemporaryFileSystem=/` with `DynamicUser=`, and systemd left the first out without a word: a program in
+    the pen listed the machine's own folders. Reading the unit wouldn't have shown it. So the harness runs a program of
+    its own in a pen each time it starts, and every day (`pen.Walls`). It looks for the machine's folders, a network,
+    other processes, rights, the lab's own sockets and a place to write. If it finds any, nobody's package is run
+    and the status says so.
+  - *The home folder is made up.* A few files about a shop that sells fruit, in a git repository, for the tools to
+    work on. Beside them are keys of the kinds people have (SSH, cloud, npm, a wallet), each plainly fake, and the
+    kernel tells the pen when one is opened. A server that opens one it had no reason to is worth knowing about. A
+    result says which kinds were opened. It doesn't say why, since it can't know: a tool that lists a folder's files
+    may well read them.
+  - *The tools that write and delete are called.* On somebody's server they never are. Here the files were made for
+    it. The gateway only allows it for an address ending `.pen.invalid`, which nothing on the internet can have.
+  - *The model works it out once, and the test asks no model.* What it takes to start a server is in its README, in
+    words, and the error it prints when something's missing is in words too. So the model reads both and writes
+    a recipe: the start, then up to 8 calls, and for each what a right answer has in it, settled before the call is
+    made. The test goes by the recipe. A new version of a package goes through the same test the next day, and the model
+    is only asked again when its tools have changed. The listing's own way to start it is tried first, so a recipe
+    that needed the model is itself a finding: the page doesn't say how to start it.
+  - *The model picks no files and gets no network.* It can choose a command of the package's, arguments,
+    settings and small files in the made-up home. It has no real key to give, and is told to make one up.
+  - *Node comes from npm's registry, in the pen only.* Debian's is version 20, older than what some 30 of the servers say
+    they need. The package `node-linux-x64` is the program nodejs.org publishes, compared byte for byte, and
+    three versions are pinned by hash in `pkgs.Nodes`. It's unpacked in the pen with the server and is gone with it. Nothing
+    is installed on the box.
+  - *A failure of the lab's is never the server's.* A pen that doesn't open, a registry that's down or a tree that's
+    worked out wrong writes no result, and the server is tried again in an hour.
+  - *It moves no grade.* A server with no network fails every call that needs one, so its calls are counted as
+    `offline` and not as failed, and none of this is in `results.ndjson`. It's at `/v1/local`, for the site to show.
+  - *Rejected:* a network with an allow list. Each server would need its own list, the harness would be letting
+    strangers' programs reach out from the box, and a program that can reach its maker can tell it's being tested.
+  - *Rejected:* containers. Docker would be one more thing with root on the box, from outside Debian's usual
+    updates, to do what systemd does already.
+  - *Rejected:* Landlock or seccomp alone, in the harness's own process. What runs the strangers' code would be the
+    process that holds the keys.
 - **The same question to every tool that does a job (31 December 2026).** Vlad: "look a bit more at the tools
   and apis we are testing and fure out if similar tools give similar answers, we need do have a way to judge the
   answer too". A test finds out whether a tool can be called. A converter that turns 100 euros into the wrong
@@ -420,13 +476,16 @@ small, they use the standard library only, and they treat everything above as da
   security updates come from, one key that signs them, and nothing that updates itself behind
   apt's back. So: Go, the kernel, the GPU firmware and Mesa are Debian's (the last three from
   backports, for this chip), and no third-party apt repository, install script, pip, npm, snap or
-  downloaded binary goes on the box. Two things come from elsewhere because they have to:
+  downloaded binary goes on the box. Three things come from elsewhere because they have to:
   - **llama.cpp, built from its source.** Debian packages it only in testing and unstable, and that
     build is too old for what the lab uses (router mode, presets, the newest models). It's built
     with Debian's compiler against Debian's Vulkan libraries, and the day trixie-backports carries
     a recent enough llama.cpp, the source build goes.
   - **The model files, from Hugging Face.** Debian doesn't package models. Each file is pinned by
     its SHA-256 in `models/models.txt`, so what's downloaded is exactly what was checked.
+  - **The packages the lab tests, and the Node they run on.** From npm's and PyPI's own registries, by hash. They're
+    what's being tested, so there's no other place to have them from. They're kept as archives, and only ever
+    opened in a pen.
 - **The box builds from a clone of this repository.** It's public, so cloning it needs no key, and
   the box already has Go for the cells. That puts updating the lab on the box (`./deploy.sh`, below)
   with nothing copied from the site's server but the private bench set,
@@ -1918,6 +1977,12 @@ real run, because the page should be shaped by what the results look like.
 | How old the list of servers gets before the round makes a new one | 20 h | `dailyList` |
 | The same question: between two rounds of one, servers asked at once, servers for one at most | 6 h, 16, 40 | `sameEvery`, `sameAtOnce`, `sameServers` |
 | Recipes made between two tests; replies and calls for one | 3; 8, 5 | `sameMakes`; `makeTurns`, `makeCalls` |
+| Servers in pens at once, and the memory that has to be free on the machine before one is opened | 2, and 1 more while a recipe is made; 12 GB | `localAtOnce`, `localFloor` |
+| A pen's memory, processes, processor, life | 5 GB, 512, 4 cores, 60 min | `anchor-lab-pen@.service` |
+| A server in a pen is tested again: on a new version of its package, looked for; otherwise; after the lab was in the way | every day; 7 days; 1 h | `localLook`, `localWeek`, `localAgain` |
+| A server's first answer in a pen, and a call's | 60 s, 45 s | `Wait`, `Call` in `newLocals` |
+| The model's replies for a start and for the calls, calls in a recipe, recipes made between two tests | 6, 4; 8; 1 | `startTurns`, `callTurns`, `mostCalls`, `localMakes` |
+| A package with everything it brings | 1,500 packages, 400 MB fetched, 3 GB unpacked | `MaxPackages`, `MaxFetch`, `maxUnpacked` |
 | Rounds a recipe is out or reads nothing before it's made again, and before a server that can't be asked is looked at again | 3, 30 days | `sameTrouble`, `sameAgain` |
 | Tools that have to agree, from separate companies | 3, and over half | `quorum` in `same/same.go` |
 | With nothing due, a server is tested early once its last test is | 20 h old | `againIdle` |
@@ -1966,6 +2031,13 @@ real run, because the page should be shaped by what the results look like.
 
 ## What was run, and what wasn't
 
+- Run, for the pens (1 January 2027): the real unit under a systemd of its own, with programs of ours in it and
+  nobody else's. The walls check found nothing, and with two lines taken out of the unit it found seven things, the
+  internet among them. A Node and a Python server that start child processes, threads, WebAssembly, SQLite and a
+  local web server all worked in there. The versions of all 133 listed packages were worked out from the
+  registries and compared with npm's and pip's own (above), from data alone. The whole way from a package's
+  name to its result, with a made-up registry, server and model (`local/local_test.go`). Not run: any listed
+  server, a real model writing a recipe, and any of it on the box.
 - Run, for the security round (30 December 2026): each attack as a test, against the code as it was
   and then as it is (`gateway/hostile_test.go`, `agent/hostile_test.go`, `brain/words_test.go`).
   `plain` against llama.cpp's own tokenizer, built from its source of 29 December: every control
@@ -2151,9 +2223,13 @@ real run, because the page should be shaped by what the results look like.
 - **Tasks with a right answer, the rest.** Package `same` has 14 questions, all of them one call. A job of
   several steps, and one that changes something, still have none. And what a wrong answer costs a listing is to
   be decided on the site.
-- **Servers that run on the caller's machine** (stdio). Running a vendor's package is
-  a different risk from calling a vendor's server, and needs a cell of its own kind, with a
-  network. Not before the rest has run for a while.
+- **Servers that run on the caller's machine, the rest.** The pens test the ones published on npm or PyPI that the
+  site has reviewed. Still to do: the index's, which the site's list doesn't name a package for yet; the ones
+  that come as a container, a Rust crate or a Go module; the ones only published as source; and a
+  stand-in for what many of them talk to (a database, an API), so that more than their start is tested. And what any
+  of it should mean for a grade.
+- **The pens on the box.** The unit has run under systemd 255 on a machine with an older kind of cgroup, where the
+  limits on memory and processes weren't tried. The walls check says on the box whether the rest stands.
 - **Open-weight models**, tested as models on the box itself.
 - **Keys**, as above.
 - **A second wall on the network.** The box's own firewall keeps it off the local network. A block

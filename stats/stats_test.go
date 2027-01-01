@@ -188,6 +188,13 @@ func TestServer(t *testing.T) {
 	if w := ask("192.168.1.101:5000", "GET", "/v1/evals/hard"); w.Code != http.StatusForbidden {
 		t.Errorf("hard evals, anyone else: %d", w.Code)
 	}
+	// the servers that run on their user's machine, signed for the site and nobody else's
+	if w := ask("192.168.1.100:5000", "GET", "/v1/local"); w.Code != 200 || !strings.Contains(w.Body.String(), `"v":"`+LocalListVersion+`"`) || !strings.Contains(w.Body.String(), `"results":[]`) {
+		t.Errorf("local: %d %s", w.Code, w.Body)
+	}
+	if w := ask("192.168.1.101:5000", "GET", "/v1/local"); w.Code != http.StatusForbidden {
+		t.Errorf("local, anyone else: %d", w.Code)
+	}
 	if w := ask("192.168.1.100:5000", "GET", "/"); w.Code != 404 {
 		t.Errorf("another path: %d", w.Code)
 	}

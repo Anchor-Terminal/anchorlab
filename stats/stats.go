@@ -87,8 +87,11 @@ type Stats struct {
 	Daily *Daily `json:"daily,omitempty"`
 	// Same is how the tools that do one job answered the same question, by question (package same), empty
 	// on a box that hasn't asked one
-	Same    []SameQuestion `json:"same,omitempty"`
-	Results int            `json:"results"` // lines in results.ndjson
+	Same []SameQuestion `json:"same,omitempty"`
+	// Local is how the servers that run on their user's own machine have done, each in a pen (package local),
+	// nil on a box that has none to run
+	Local   *Local `json:"local,omitempty"`
+	Results int    `json:"results"` // lines in results.ndjson
 	// Box is the box's public key, which the admin's browser seals a server's key to (package seal)
 	Box *Box `json:"box,omitempty"`
 	// Keys are the sealed keys waiting in the inbox: which listing, which box key, since when.
@@ -413,6 +416,7 @@ func Collect(c Config) Stats {
 		s.Targets = len(f.Targets)
 		s.Daily = dailyRound(c.State, f.Targets, t)
 		s.Same = sameQuestions(c.State, t)
+		s.Local, _ = localServers(c.State, f.Local)
 	}
 	finished := results(c.State, t, &s)
 	// an evaluation can run for days: the days before today, oldest first, for what the harness
@@ -1027,6 +1031,9 @@ func (sv *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/stats":
 	case "/v1/results":
 		sv.results(w, r)
+		return
+	case "/v1/local":
+		sv.local(w)
 		return
 	case "/v1/run":
 		sv.transcript(w, r)

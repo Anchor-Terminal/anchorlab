@@ -49,6 +49,7 @@ import (
 	"github.com/Anchor-Terminal/anchorlab/golden"
 	"github.com/Anchor-Terminal/anchorlab/journal"
 	"github.com/Anchor-Terminal/anchorlab/judge"
+	"github.com/Anchor-Terminal/anchorlab/pen"
 	"github.com/Anchor-Terminal/anchorlab/seal"
 	"github.com/Anchor-Terminal/anchorlab/stats"
 	"github.com/Anchor-Terminal/anchorlab/targets"
@@ -63,7 +64,7 @@ var defaultState = "/var/lib/anchor-lab"
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: anchor-lab run | bench | eval | preflight | cell | sync | same | spare | stats | judge | decide | status | model | targets | retest | pause | skip | api | boxkey | version")
+		fmt.Fprintln(os.Stderr, "usage: anchor-lab run | bench | eval | preflight | cell | pen | sync | same | local | spare | stats | judge | decide | status | model | targets | retest | pause | skip | api | boxkey | version")
 		os.Exit(2)
 	}
 	var err error
@@ -79,12 +80,16 @@ func main() {
 	case "cell":
 		// ANCHOR_LAB_GOCACHE shares a build cache between jobs. The unit never sets it.
 		err = cell.Serve(stdio{}, cell.ServeOptions{GoCache: os.Getenv("ANCHOR_LAB_GOCACHE")})
+	case "pen":
+		err = pen.Main(stdio{})
 	case "sync":
 		err = syncCmd(args)
 	case "stats":
 		err = statsCmd(args)
 	case "same":
 		err = sameCmd(args, os.Stdout)
+	case "local":
+		err = localCmd(args, os.Stdout)
 	case "judge":
 		err = judgeCmd(args)
 	case "decide":
@@ -143,6 +148,7 @@ func run(args []string) error {
 	evalsEvery := fs.Int("evals-every", 20, "servers tested between two evaluations: one evaluation, then this many servers, then the next; 0 runs every evaluation waiting before the next server")
 	every := fs.Duration("daily", dailyEvery, "the least between two checks of one server: every server on the list is opened and the calls that worked are made again, with no model, round after round, through a pause too (daily.go); 0 for never")
 	side := fs.Int("lanes", 0, "servers tested at once with the model; 0 measures what the model's server does best with, once a week (lanes.go)")
+	pens := fs.String("pens", "/run/anchor-lab/pen.sock", "the socket systemd starts a pen on, for the servers that run on their user's own machine (local.go); empty leaves them out")
 	asks := fs.Bool("same", true, "ask every tool that does a job the same question, and judge the answers (same.go)")
 	contact := fs.String("contact", "agents@anchorterminal.com", "the contact address in the User-Agent")
 	boxKey := fs.String("box-key", boxKeyPath(), "the box's private key, for opening the keys we were given (default: from systemd's LoadCredential)")
@@ -239,6 +245,14 @@ func run(args []string) error {
 	if *asks && !*once && *only == "" {
 		stopped := make(chan struct{})
 		go func() { defer close(stopped); sameLane.asking(root, *list) }()
+		defer func() { stop(); <-stopped }()
+	}
+	// and the servers that run on their user's own machine, each in a pen
+	var localLane *locals
+	if *pens != "" && !*once && *only == "" {
+		localLane = newLocals(*state, *pens, o)
+		stopped := make(chan struct{})
+		go func() { defer close(stopped); localLane.testing(root, *list) }()
 		defer func() { stop(); <-stopped }()
 	}
 	// explore is one server's test, once the daily round is off its host
@@ -386,6 +400,9 @@ func run(args []string) error {
 		if err == nil && *asks && !*once && *only == "" && o.Brain != nil {
 			sameLane.recipes(ctx, o.Brain, o.Model, f.Targets, sameMakes)
 		}
+		if err == nil && localLane != nil && o.Brain != nil {
+			localLane.recipes(ctx, o.Brain, o.Model, f.Local, localMakes)
+		}
 		one := func(o agent.Options, t targets.Target) {
 			for _, r := range explore(ctx, o, t) {
 				if r.Withheld != "" {
@@ -457,6 +474,9 @@ func run(args []string) error {
 				if lane == 0 {
 					if so := sides[0]; recipesNow && *asks && so.Brain != nil {
 						sameLane.recipes(ctx, so.Brain, so.Model, f.Targets, sameMakes)
+					}
+					if so := sides[0]; recipesNow && localLane != nil && so.Brain != nil {
+						localLane.recipes(ctx, so.Brain, so.Model, f.Local, localMakes)
 					}
 					recipesNow = true
 				}

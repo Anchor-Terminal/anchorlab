@@ -91,12 +91,14 @@ report a hole in any of it, see [SECURITY.md](SECURITY.md).
 | --- | --- | --- |
 | The lab box | `anchor-lab run`, the harness (`anchor-lab.service`) | `anchorlab`, a user with no shell |
 | The lab box | `anchor-lab cell`, one for each program (`anchor-lab-cell@.service`, started by the socket) | a user made for that run, no network |
+| The lab box | `anchor-lab pen`, one for each server that runs on its user's own machine (`anchor-lab-pen@.service`, started by the socket) | a user made for that run, no network |
 | The lab box | `anchor-lab sync`, when the collecting server asks over SSH, on a box installed with `-labsync` | `labsync`, by SSH key, this one command |
 | The lab box | `anchor-lab stats`, numbers for an admin page (`anchor-lab-stats.service`) | a user made each start, read-only |
 | The lab box | `llama-server` with the judge's model (`llama-judge.service`), asked by the stats service about a picture | `llama`, this machine only, no GPU |
 | Anywhere | `build.sh`; `anchor-lab targets`, the list of servers to test, from Anchor Terminal's public API | anyone |
 
 The box needs Debian or another systemd distribution, Go (the cells compile the programs with it),
+Python and git for the pens (`apt install python3 git`),
 and a model served on the box itself in the OpenAI chat format. The harness refuses a model address
 that isn't the box: the prompts hold strangers' text. `MODELS.md` sets that up with llama.cpp: the
 GPU, the build, 30 models, and one `llama-server` that loads whichever the harness asks for.
@@ -330,6 +332,34 @@ whole.
 
 `-same=false` on `anchor-lab run` turns it off.
 
+## Servers that run on your own machine
+
+Most MCP servers have no address. They're a package from npm or PyPI that runs on the computer of whoever uses
+it, beside their files and keys. The lab runs each one the site lists in a pen (packages `local`, `pen` and
+`pkgs`): a copy of its own, with no network, a user made for the run, and a made-up home folder. Then it calls its
+tools, the ones that write and delete included, since there's nothing real to harm.
+
+```
+anchor-lab local               # whether the pens' walls stand, and every server's latest test
+anchor-lab local -slug <slug>  # one: how each start went, what it printed, what it looked up, and its recipe
+```
+
+How a server is started and what to ask of it is in its README, in words. The lab's model reads that and works it
+out once: the command, its arguments and settings, then up to 8 calls and what a right answer to each has in
+it. When a start fails it reads the error and tries again. What it arrives at is kept as a recipe, and the test
+goes by the recipe with no model, on every new version of the package and once a week.
+
+A result says whether it started, how long that took, the memory it used, how many packages it brings, how
+its calls went, which of the made-up keys it opened, and whether it looked up a tracker's address. It moves no
+grade.
+
+The harness works out a package's files itself from the registry's data and checks each by its hash. npm and pip
+are never run, and no package's install script is. Before any package, and every day, the harness runs a
+program of its own in a pen that looks for a way out. When it finds one nothing else is run, and
+`anchor-lab status` says so.
+
+`-pens ""` on `anchor-lab run` turns it off.
+
 ## The judge
 
 The site asks the box one more thing: may a picture a person uploaded go on a public page? `POST
@@ -453,6 +483,9 @@ ANCHOR_LAB_STATS_ALLOW=<the address that may ask>
 
 Run `install.sh` again: it turns `anchor-lab-stats` on and prints the firewall line to add, which
 lets only that address reach the port. The format is `anchor-lab-stats/1` (`stats/stats.go`).
+
+The same service answers `GET /v1/local`, the latest result of each server that runs on its user's own
+machine (format `anchor-lab-local-list/1`, signed like the rest).
 
 The same service answers `GET /v1/results?after=N`: the result lines after line N of
 `results.ndjson`, at most 500, in the export format (`anchor-lab-export/1 <next N>` on the first
@@ -860,6 +893,7 @@ scripts find our settings without anything about our machines being written into
 /var/lib/anchor-lab/eval-hard.ndjson      the hard set's scores, apart from the Lab scores
 /var/lib/anchor-lab/eval/                 the evaluation's own events and runs, kept apart
 /var/lib/anchor-lab/same/                 the same question to every tool: the rounds (rounds.ndjson), and the recipes and tool lists, which stay here
+/var/lib/anchor-lab/local/                the servers that run on their user's machine: results.ndjson, and what stays here, which is the recipes, what each printed (notes/), and the packages' files for three days (files/)
 ```
 
 A line of `results.ndjson` (format `anchor-lab-result/1`, `journal/journal.go`), with made-up
@@ -887,6 +921,6 @@ asked to be paid.
 
 ## Reporting a problem
 
-A way out of a cell, or a way to make the gateway call somewhere it shouldn't, is a security
+A way out of a cell or a pen, or a way to make the gateway call somewhere it shouldn't, is a security
 problem: email security@anchorterminal.com rather than opening an issue. Anything else, an issue is
 fine.

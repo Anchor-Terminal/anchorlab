@@ -482,18 +482,23 @@ it wants written with `POST /v1/write`, and the facts to write it from:
   {"id":"bbbbbbbb","text":"Ada Example is its chief executive.","person":true}]}]}
 ```
 
+It can carry a `voice` too, up to 8 KB of how the site wants them to sound, which goes in the prompt in place of the
+lab's own line about it. The rules a program checks come after it and are the lab's whatever it says. A paragraph
+written in one voice is written again when the site asks in another.
+
 A list takes the place of the one before it, up to 60 paragraphs, and is signed as a command is, under a
 first line of its own. `GET /v1/write` answers what was written in the last two weeks, signed like every answer:
 
 ```
-{"v":"anchor-lab-written/1","at":"2027-01-01T04:00:00Z","waiting":41,"done":[{"id":"made-up-api/people",
+{"v":"anchor-lab-written/1","at":"2027-01-01T04:00:00Z","waiting":41,"voices":true,"done":[{"id":"made-up-api/people",
  "hash":"0011223344556677","model":"a-model","at":"2027-01-01T03:58:10Z","tries":1,"ms":8200,
  "sentences":[{"text":"Made Up is privately held and had raised $12M by May 2026.","facts":["aaaaaaaa"]}]}]}
 ```
 
 Each sentence names the facts it rests on, and `prose.check` turns a paragraph down when a sentence has a number
-or a name its facts don't have, says not where they don't, rests on two people at once, or leaves out a fact
-marked `must`. The model is told what was wrong and has three tries. `failed` is a word from a fixed list when none
+or a name its facts don't have, says not where they don't, rests on two people at once, gives a reason they
+don't, or leaves out a fact marked `must`. `voice` in a finished one is the first 12 hex digits of the SHA-256 of the
+voice it was written in, and `voices` says this lab takes one. The model is told what was wrong and has three tries. `failed` is a word from a fixed list when none
 held. The site checks everything again.
 
 ## The admin page's numbers

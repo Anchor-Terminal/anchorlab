@@ -19,11 +19,12 @@ func writeAsked(ctx context.Context, b prose.Brain, model, state string, n int, 
 		return 0
 	}
 	got := 0
-	for _, it := range prose.Waiting(state) {
+	voice, items := prose.Waiting(state)
+	for _, it := range items {
 		if got >= n || ctx.Err() != nil {
 			break
 		}
-		d, use, err := prose.Write(ctx, b, model, it, time.Now)
+		d, use, err := prose.Write(ctx, b, model, voice, it, time.Now)
 		if err != nil {
 			// the model's server, or the work stopping: it's asked again next time
 			if ctx.Err() == nil {

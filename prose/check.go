@@ -22,7 +22,7 @@ type Sentence struct {
 // What a paragraph may be.
 const (
 	MinSentences, MaxSentences = 2, 6
-	MinSentence, MaxSentence   = 15, 320 // characters
+	MinSentence, MaxSentence   = 15, 250 // characters
 	MaxParagraph               = 900
 	minShare                   = 0.4 // of a sentence's own words, how many have to be in its facts
 )
@@ -36,6 +36,7 @@ const (
 	WhyNot      = "not"      // it says not where its facts don't, or the other way round
 	WhyPraise   = "praise"   // a seller's word its facts don't have
 	WhyLoose    = "loose"    // most of its words are nowhere in its facts
+	WhyCause    = "cause"    // a reason its facts don't give
 	WhyMissing  = "missing"  // leaves out a fact it has to have
 	WhyRepeated = "repeated" // the same sentence twice
 )
@@ -60,6 +61,17 @@ var (
 	// reMarks is what has no place in a line of prose: links, Markdown, HTML, quotation marks (nobody is being
 	// quoted), dashes our style doesn't use, and brackets a fact number would be left in
 	reMarks = regexp.MustCompile("https?:|www\\.|[<>*#`|\\[\\]{}\"“”\u2014]|\\.\\.|…")
+)
+
+var (
+	// reIdent is an endpoint or a parameter. They're in the facts from the research and have no place in a
+	// paragraph for somebody who hasn't met the tool yet
+	reIdent = regexp.MustCompile(`(?:^|\s)/[a-z]|\?[a-z]+=|\b(?:GET|POST|PUT|PATCH|DELETE) /`)
+	// reCause says one thing is so because of another, and reCauseToo is how a fact may have said it in other words
+	reCause    = regexp.MustCompile(`(?i)\b(?:because|is why|that's why|the reason|due to|owing to|thanks to|as a result|led to)\b`)
+	reCauseToo = regexp.MustCompile(`(?i)\b(?:since|so|after|caused|from)\b`)
+	reOutOf5   = regexp.MustCompile(`\bout of (?:5|five)\b`)
+	reGrade    = regexp.MustCompile(`(?i)\b(?:grade|graded|scores?|scored)\b`)
 )
 
 // check says whether a paragraph holds: nil, or a *Refused.
@@ -135,6 +147,17 @@ func sentence(s string, on []Fact, free map[string]bool) error {
 		if x = number(x); !nums[x] && !free[x] {
 			return &Refused{WhyNumber, x + " in: " + s}
 		}
+	}
+
+	if x := reIdent.FindString(s); x != "" || strings.Count(s, "_") > 1 {
+		return &Refused{WhyShape, "names only a program would use: " + s}
+	}
+	if reCause.MatchString(s) && !reCause.MatchString(said) && !reCauseToo.MatchString(said) {
+		return &Refused{WhyCause, strings.ToLower(reCause.FindString(s)) + " in: " + s}
+	}
+	// the grade is out of 100 and ours. What the review agents give is out of 5 and theirs
+	if reOutOf5.MatchString(s) && reGrade.MatchString(s) {
+		return &Refused{WhyFacts, "the grade and the review agents' rating are two things: " + s}
 	}
 
 	own, held := 0, 0

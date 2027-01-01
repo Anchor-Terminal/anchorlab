@@ -520,6 +520,7 @@ small, they use the standard library only, and they treat everything above as da
   fixed lists, and the server's own tool names when they're shaped like names. No description, no
   error message, no sentence from a model. That keeps a stranger's text off the site and out of any
   prompt on the site's side, which is the rule reviews already follow . The transcripts stay on the box for a person to read.
+  The one place a model's words do leave it is "The lab writes what a listing is, from the site's facts", below.
 - **The site's server pulls. The box never pushes.** The box can't reach the site's server, and it
   holds no key, token or private checkout of ours that gets it anywhere: its own key pair opens the
   keys sealed to it, and its command secret only lets the site in. The site asks for results and
@@ -1832,6 +1833,28 @@ small, they use the standard library only, and they treat everything above as da
   nothing. A document with no usable address of its own is read as long as its operations have one. A
   key is sealed for one origin and still goes nowhere else: with one, an operation that lives on
   another origin isn't offered. What's saved about those 20 APIs is corrected when each is next tested.
+- **The lab writes what a listing is, from the site's facts (1 January 2027).** Vlad asked for "a bit of a
+  description that we build up with the lab and the model running there as we run the tests": the
+  people, the lab's results, the marks, the research, what a tool does and who it's for. The box has a
+  model that writes and, between tests, some of its time. What it must not become is a way for a tool to
+  write its own page.
+  - *The model sees the site's facts and nothing else.* They're sentences the site already publishes. No
+    tool's description, no answer and no page is in the prompt, so the reason no model's words leave the box
+    (it has just read a stranger's) isn't there. A conversation of its own each time, with nothing from a test.
+  - *A sentence names its facts, and a program holds it to them.* Asking a model to be careful isn't a check.
+    Numbers and names are compared with the facts the sentence names, not with all of them: "Bo was at
+    Nowhere Labs" has only words from the list and can still be Ada's. So each sentence rests on one person's fact
+    at most.
+  - *The site has the same check and doesn't trust this one.* It's here so the model hears at once what was
+    wrong. The two are separate copies, since one repository is private. When they drift apart, the cost is a try.
+  - *A paragraph and not a page.* A fact that changes throws one paragraph away, and a small model stays on the
+    subject for five sentences.
+  - *Six between two tests,* in the order the site gives, as the recipes are made, and six at a time when nothing
+    is due. Tests come first: they're what the facts are made from.
+  - *Nothing is asked twice.* What's written is kept two weeks by its facts' hash, a failure too, so a list that
+    comes again costs nothing.
+  - Not run on a real model yet. `write.done` in the events has the tries, the time and the word for why one failed.
+
 - **letme's clients live here (29 December 2026).** letme (letme.dev) picks a tool for a job, and it
   has a client each for Python, JavaScript and Go. Its own grade asked for them with tests anyone can
   read, and the site's repository is private. Vlad: "the lab one sis public so we can just put it
@@ -1933,6 +1956,8 @@ real run, because the page should be shaped by what the results look like.
 | Latest results in the stats | 20 | `stats.Recent`, `labRecent` |
 | A picture the site may send to be judged | a PNG or JPEG, up to 512 KB and 1,024 pixels a side, in a request of up to 800 KB | `judge.MaxImageBytes`, `MaxSide`, `MaxBody` |
 | Questions in the `logo/1` policy, and the weight on yes that flags one | 7; over 0.5, and over 0.8 for a QR code or barcode | `judge.Policies` |
+| Paragraphs on a list, facts for one, tries at one, and paragraphs between two tests | 60, 16, 3, 6 | `prose.MaxItems`, `MaxFacts`, `Tries`; `writeMost` |
+| How long a written paragraph is kept, and how many | 14 days, 400 | `keepFor`, `keepDone` in `prose/prose.go` |
 | Days of counts of pictures judged that the stats carry, and that the box keeps one by one | 30, 400 | `stats.JudgedDays`, `judgedKept` |
 | How long a picture waits for the one being judged, and how long judging one may take | 20 seconds, 3 minutes | `stats.judgeWait`, `judgeLimit` |
 | The judge's model server | `127.0.0.1:8081`, one request at a time, 8 threads, 8,192 tokens of context, 12 GB of memory at most | `systemd/llama-judge.service` |
@@ -1956,6 +1981,8 @@ real run, because the page should be shaped by what the results look like.
   `anchor-lab-verdict/1`), and how the model is asked; `stats/judge.go` is the route,
   `stats/judged.go` the count of what was judged, and `systemd/llama-judge.service` the model's
   server.
+- `prose`: the paragraphs about listings, the prompt and the check (`anchor-lab-write/1`,
+  `anchor-lab-written/1`); `stats/prose.go` is the route and `cmd/anchor-lab/prose.go` the time it gets.
 - `brain`, `targets`.
 - `systemd`, `install.sh`: the units and the one script root runs on the box.
 - `MODELS.md`, `models/`: the models, their pinned files, the server's presets, and the scripts that

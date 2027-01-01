@@ -76,7 +76,8 @@ go test ./...          # also compiles and runs real programs in the cell's code
    counts, never the model's opinion.
 
 Everything is written down as it happens. Only numbers and words from fixed lists leave the box: no
-tool description, no error message and nothing a model wrote. The transcripts stay on the box for a
+tool description, no error message and nothing a model wrote, apart from the paragraphs about listings
+("What a listing is", below), which it writes without seeing either. The transcripts stay on the box for a
 person to read.
 
 What a server sends is a stranger's text all the way through. It reaches the model as plain words:
@@ -438,6 +439,32 @@ machine. `./deploy.sh` sets it up on the box: it downloads the model's two files
 missing (4.5 GB, once) and starts its server. It then waits for the server to answer, and when it
 doesn't, prints what systemd says of it and its last 20 log lines. By hand: `models/fetch.sh
 shieldstral-1.0-3b`, then `sudo bash models/install.sh` and `sudo bash install.sh`.
+
+## What a listing is
+
+Between two tests the lab's model writes short paragraphs about the site's listings. The site sends what
+it wants written with `POST /v1/write`, and the facts to write it from:
+
+```
+{"v":"anchor-lab-write/1","items":[{"id":"made-up-api/people","hash":"0011223344556677","name":"Made Up API",
+ "names":["Made Up API","Made Up"],"head":"Who's behind it","facts":[
+  {"id":"aaaaaaaa","text":"Made Up is a private company that had raised $12M by May 2026.","must":true},
+  {"id":"bbbbbbbb","text":"Ada Example is its chief executive.","person":true}]}]}
+```
+
+A list takes the place of the one before it, up to 60 paragraphs, and is signed as a command is, under a
+first line of its own. `GET /v1/write` answers what was written in the last two weeks, signed like every answer:
+
+```
+{"v":"anchor-lab-written/1","at":"2027-01-01T04:00:00Z","waiting":41,"done":[{"id":"made-up-api/people",
+ "hash":"0011223344556677","model":"a-model","at":"2027-01-01T03:58:10Z","tries":1,"ms":8200,
+ "sentences":[{"text":"Made Up is privately held and had raised $12M by May 2026.","facts":["aaaaaaaa"]}]}]}
+```
+
+Each sentence names the facts it rests on, and `prose.check` turns a paragraph down when a sentence has a number
+or a name its facts don't have, says not where they don't, rests on two people at once, or leaves out a fact
+marked `must`. The model is told what was wrong and has three tries. `failed` is a word from a fixed list when none
+held. The site checks everything again.
 
 ## The admin page's numbers
 

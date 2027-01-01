@@ -1921,7 +1921,14 @@ small, they use the standard library only, and they treat everything above as da
     is due. Tests come first: they're what the facts are made from.
   - *Nothing is asked twice.* What's written is kept two weeks by its facts' hash, a failure too, so a list that
     comes again costs nothing.
-  - Not run on a real model yet. `write.done` in the events has the tries, the time and the word for why one failed.
+  - *The site says how it should sound* (later the same day). Vlad: "let's use my voice or some of my voice for this".
+    The voice comes with the list (`voice`), so changing it is the site's to do and the box isn't installed again. It's the
+    site's own text, signed like the rest of the list, and goes between what the work is and the rules, which stay the
+    lab's. A paragraph is kept under its facts and its voice, so a new voice writes it again.
+  - *No reason the facts don't give.* The first ones written on the box had "that gap is why our confidence sits at
+    medium", and a grade out of 100 called 3.5 out of 5. Every word was in the facts. Because and its like are turned down
+    unless a fact says so, the two numbers can't share a sentence, and an endpoint or a parameter isn't prose.
+  - `write.done` in the events has the tries, the time and the word for why one failed.
 
 - **letme's clients live here (29 December 2026).** letme (letme.dev) picks a tool for a job, and it
   has a client each for Python, JavaScript and Go. Its own grade asked for them with tests anyone can

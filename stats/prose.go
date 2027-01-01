@@ -52,7 +52,8 @@ func (sv *Server) write(w http.ResponseWriter, r *http.Request) {
 		if done == nil {
 			done = []prose.Done{}
 		}
-		reply(http.StatusOK, prose.Written{V: prose.WrittenVersion, At: time.Now().UTC().Truncate(time.Second), Waiting: len(prose.Waiting(st)), Done: done})
+		_, waiting := prose.Waiting(st)
+		reply(http.StatusOK, prose.Written{V: prose.WrittenVersion, At: time.Now().UTC().Truncate(time.Second), Waiting: len(waiting), Voices: true, Done: done})
 		return
 	case http.MethodPost:
 	default:

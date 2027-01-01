@@ -122,9 +122,8 @@ func TestDailyRoundHolds(t *testing.T) {
 	}
 }
 
-// What the daily round finds brings a server's next test forward, and with nothing due the lab tests
-// the one that has waited longest.
-func TestScheduleKeepsBusy(t *testing.T) {
+// What the daily round finds brings a server's next test forward, to a day after the last one at the soonest.
+func TestScheduleFollowsTheRound(t *testing.T) {
 	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	run := func(slug string, ended time.Time, ok int) journal.Result {
 		return journal.Result{Slug: slug, Task: "explore", Model: "m", Status: "ok", Ended: ended, Tools: 3, ToolsOK: ok, Calls: 9}
@@ -158,20 +157,15 @@ func TestScheduleKeepsBusy(t *testing.T) {
 		t.Errorf("tested since, and still due %v for the same check", at)
 	}
 
-	s = newSchedule(7 * 24 * time.Hour)
-	now := t0.Add(48 * time.Hour)
-	s.note(run("api", now.Add(-47*time.Hour), 3))
-	s.note(run("older", now.Add(-40*time.Hour), 3))
-	s.note(run("newer", now.Add(-30*time.Hour), 3))
-	s.note(run("fresh", now.Add(-10*time.Hour), 3))
-	s.note(run("never-answers", now.Add(-47*time.Hour), 0))
-	list := []targets.Target{{Slug: "api", OpenAPI: "https://x.example/o.json"}, {Slug: "fresh"}, {Slug: "newer"}, {Slug: "older"}, {Slug: "never-answers"}}
-	for _, want := range []string{"older", "newer", "api", ""} {
-		x, ok := s.early(list, "m", now)
-		if x.Slug != want || ok != (want != "") {
-			t.Fatalf("early: %q, want %q", x.Slug, want)
-		}
-		s.note(run(want, now, 3))
+	// one that changes at every check is tested once a day, and one that's back is tested at once
+	checks["full"] = journal.Check{At: later.Add(7 * time.Hour), Status: "ok", Repeated: 3, Worked: 2, Changed: true}
+	if at := s.dueAt(full, "m"); !at.Equal(later.Add(25 * time.Hour)) {
+		t.Errorf("changed again six hours after its test, and due %v after that", at.Sub(later.Add(time.Hour)))
+	}
+	s.note(journal.Result{Slug: "gone", Task: "connect", Status: "unreachable", Ended: later.Add(time.Hour)})
+	checks["gone"] = journal.Check{At: later.Add(7 * time.Hour), Status: "ok", Tools: 4}
+	if at := s.dueAt(gone, "m"); !at.Equal(later.Add(7 * time.Hour)) {
+		t.Errorf("back, and due %v", at)
 	}
 }
 

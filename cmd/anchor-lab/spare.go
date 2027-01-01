@@ -30,7 +30,8 @@ import (
 // no network and no key.
 const (
 	spareSlice = 10 * time.Minute // one target's turn
-	spareQuiet = 30 * time.Minute // without a new way through the code, and a target has a rest
+	spareFirst = time.Hour        // of one core's time, for a target whose program is new
+	spareAgain = 10 * time.Minute // and after each rest
 	spareRest  = 24 * time.Hour
 	spareBeat  = 3 * time.Second  // how often it says what it's doing
 	spareTrial = 10 * time.Minute // a trial older than this is one the harness left behind
@@ -115,6 +116,9 @@ func (s *spare) load(ctx context.Context) error {
 			if old := was[t.Name]; old.Build == build {
 				t = old
 			}
+			if t.Due == 0 {
+				t.Due = int(spareFirst.Seconds())
+			}
 			s.bins[t.Name] = spareBin{path: f, pkg: pkg, name: name, build: build}
 			s.work.Tasks = append(s.work.Tasks, t)
 		}
@@ -180,7 +184,7 @@ func (s *spare) run(ctx context.Context) error {
 }
 
 var (
-	spareLine = regexp.MustCompile(`^fuzz: elapsed: .*, execs: (\d+) .*new interesting: (\d+)`)
+	spareLine = regexp.MustCompile(`^fuzz: elapsed: .*, execs: (\d+) `)
 	spareKept = regexp.MustCompile(`Failing input written to (testdata/fuzz/[A-Za-z0-9_]+/[0-9a-f]+)`)
 )
 
@@ -195,8 +199,13 @@ func (s *spare) turn(ctx context.Context, t *journal.SpareTarget, cores int, tri
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	// no longer than it has left before its rest, except for a measurement
+	last := s.slice
+	if left := time.Duration(t.Due-t.CoreSecs) * time.Second / time.Duration(cores); !trial {
+		last = min(last, left)
+	}
 	c := exec.CommandContext(ctx, b.path, "-test.run=^$", "-test.fuzz=^"+b.name+"$", "-test.fuzzcachedir="+cache,
-		fmt.Sprintf("-test.fuzztime=%ds", max(1, int(s.slice.Seconds()))), "-test.fuzzminimizetime=10x", "-test.parallel="+strconv.Itoa(cores))
+		fmt.Sprintf("-test.fuzztime=%ds", max(1, int(last.Seconds()))), "-test.fuzzminimizetime=10x", "-test.parallel="+strconv.Itoa(cores))
 	c.Dir, c.Env = work, append(os.Environ(), "GOMAXPROCS="+strconv.Itoa(cores))
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // its workers go with it
 	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
@@ -210,10 +219,10 @@ func (s *spare) turn(ctx context.Context, t *journal.SpareTarget, cores int, tri
 		return
 	}
 	type tally struct {
-		runs, news int64
-		kept       []string
-		failed     bool
-		tail       []string
+		runs   int64
+		kept   []string
+		failed bool
+		tail   []string
 	}
 	lines, ended := make(chan string), make(chan error, 1)
 	go func() {
@@ -227,15 +236,11 @@ func (s *spare) turn(ctx context.Context, t *journal.SpareTarget, cores int, tri
 	}()
 	go func() { ended <- c.Wait(); w.Close() }()
 	var got tally
-	quiet, base := t.Quiet, *t
-	fresh := began // when it last found something new, in this turn
+	base := *t
 	count := func() {
 		now := s.now()
-		t.Runs, t.Secs, t.Last = base.Runs+got.runs, base.Secs+int(now.Sub(began).Seconds()), now.UTC()
-		t.Quiet = int(now.Sub(fresh).Seconds())
-		if got.news == 0 {
-			t.Quiet += quiet
-		}
+		secs := int(now.Sub(began).Round(time.Second).Seconds())
+		t.Runs, t.Secs, t.CoreSecs, t.Last = base.Runs+got.runs, base.Secs+secs, base.CoreSecs+secs*cores, now.UTC()
 	}
 	tick := time.NewTicker(s.poll)
 	defer tick.Stop()
@@ -249,9 +254,6 @@ func (s *spare) turn(ctx context.Context, t *journal.SpareTarget, cores int, tri
 			}
 			if m := spareLine.FindStringSubmatch(l); m != nil {
 				got.runs, _ = strconv.ParseInt(m[1], 10, 64)
-				if n, _ := strconv.ParseInt(m[2], 10, 64); n > got.news {
-					got.news, fresh = n, s.now()
-				}
 				break
 			}
 			if m := spareKept.FindStringSubmatch(l); m != nil {
@@ -280,8 +282,8 @@ func (s *spare) turn(ctx context.Context, t *journal.SpareTarget, cores int, tri
 	case err != nil && ctx.Err() == nil: // it stopped by itself and says nothing of a rule: out of memory, say
 		fmt.Fprintf(os.Stderr, "spare: %s stopped: %v\n%s\n", t.Name, err, strings.Join(got.tail, "\n"))
 		t.Rest = s.now().Add(time.Hour).UTC()
-	case t.Quiet >= int(spareQuiet.Seconds()):
-		t.Rest = s.now().Add(spareRest).UTC()
+	case t.CoreSecs >= t.Due:
+		t.Rest, t.Due = s.now().Add(spareRest).UTC(), t.CoreSecs+int(spareAgain.Seconds())
 	}
 	s.beat(0, "")
 }

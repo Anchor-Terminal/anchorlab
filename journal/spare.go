@@ -59,10 +59,12 @@ type SpareTarget struct {
 	Build string    `json:"build"` // the test binary these numbers are about
 	Runs  int64     `json:"runs"`  // inputs tried
 	Secs  int       `json:"secs"`
-	Quiet int       `json:"quiet"` // seconds since it last found a way through the code it hadn't been
 	Found int       `json:"found"` // inputs that broke the rule, kept in spare/found
 	Last  time.Time `json:"last"`
 	Rest  time.Time `json:"rest,omitzero"` // not again before this
+	// What it has had, in seconds of one core, and how much of that it may have before its next rest
+	CoreSecs int `json:"coreSecs"`
+	Due      int `json:"due"`
 }
 
 func spareWorkFile(state string) string { return filepath.Join(state, "spare", "work.json") }

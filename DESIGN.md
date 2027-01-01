@@ -231,7 +231,7 @@ small, they use the standard library only, and they treat everything above as da
   that week's 1,630 tests found the same tools answering as the test before. A tool the model had got to
   answer answered again in 74% of tests. One it had failed at in its last test answered in 5%, after two such
   tests in 2%, and after that in 1% or none. More than half of what it tried was tools it had failed at before.
-  - *So a test starts with what's known* (`agent/known.go`), when the list of tools hasn't changed. The call the
+  - *So a test starts with what's known* (`agent/known.go`) of each tool that's called as it was. The call the
     model found for a tool in the last four weeks is made again, with no model, and a tool that answers
     is settled for the test. One that worked and doesn't now, after a second try, goes back to the model with
     all its tries. A tool the model tried and failed at in two tests in a row, on two days, is left for a week, and
@@ -246,9 +246,8 @@ small, they use the standard library only, and they treat everything above as da
     hours, and the rest have fewer tools to ask about: 2.8 times less of the model's time if that goes down with the
     tools left. What it would have missed: 115 answers in 9,672 tries that weren't made, less whichever
     the one call finds, each found a week later at most.
-  - *The model does all of it* for a first test, another model, a changed list, a key that came or went, and a
+  - *The model does all of it* for a first test, another model, a key that came or went, and a
     test somebody asked for, which is how a vendor's fix is looked at the same day.
-  - *With nothing due,* a server whose last test left the model nothing isn't tested early.
   - *Rejected:* leaving out the tests with nothing for the model. A score under 70 counts only with tests on two days,
     and Performance is the newest test's.
 - **Several tests at once, as many as the box says (31 December 2026).** Vlad: "we use 80% of the gpu but the 32
@@ -291,8 +290,8 @@ small, they use the standard library only, and they treat everything above as da
     many can work is measured, as the lanes are: the harness times the model with the spare cores idle and with
     half of the machine's at work, and halves that until the model loses no more than 5%. It can come out as
     none. The service is last in line for a core, and stops for a bench, a decision run and a pause.
-  - *It stops when it has nothing to find.* A target with no new way through the code for half an hour rests for a day.
-    So the cores are busy after a deploy and quiet some hours later, which is what's useful and not what fills a graph.
+  - *It stops when it has done its work,* so the cores are busy after a deploy and quiet some hours later, which is what's
+    useful and not what fills a graph. How much is enough was wrong until "The same checking for less power".
   - *What it finds stays on the box,* in `spare/found`: the input as Go writes one, and what the test said. The stats
     carry numbers, and since 1 January 2027 our own name for a target that broke: the first one that did said only "1 rule
     broken", and nobody off the box could tell which. A target that broke isn't run again until another build.
@@ -300,6 +299,43 @@ small, they use the standard library only, and they treat everything above as da
     a loaded model i wanted the cpu to do non model stuff". They never have: the model is only timed beside them, to
     see that they don't slow it. The line said how fast the model was and not that, so the page says it now.
   - *Rejected:* work made up to raise the number. Heat and noise in a room, and power the GPU could have had.
+- **The same checking for less power (1 January 2027).** Vlad: "the lab is buszzing now, can we look at mamking it
+  more performat? can we do the same level of checking with less power and cpu". Read from the site's results
+  (`/api/v1/lab.json`), the model spent 74 hours on the 849 tests of the day and a half to that evening, 62 of
+  them on servers it had tested before. Most of what follows is about those 62.
+  - *A server isn't tested before it's due.* With nothing due the lab took the server whose test was oldest, so that it was
+    never idle, which is what Vlad had asked for on 27 December. Since several tests go at once that's most of
+    the time: 361 of those tests and 28 of the 62 hours came 20 hours or more after the last test and before the server's time, a few
+    of them because something had changed. They found 88 tools that
+    hadn't answered before, which the test on time finds some hours or days later. Now the time goes to the site's
+    paragraphs, and when none are waiting the model rests.
+  - *What the daily round finds brings a test forward to a day after the last one, and no sooner.* 117 tests and 10 of the
+    hours were of a server tested less than 20 hours before. A server with a call that fails now and then was tested with
+    the model at every check, five times in a day for one. One that couldn't be opened and is back is still tested at once.
+  - *What's known is known tool by tool.* One tool added to a list, or one word changed in it, and the model was
+    asked about every tool again. One API (`worms`) writes the time into a parameter's description, so its
+    list was new at every look and it was tested from nothing every six hours. Each tool now has two hashes in `works/<slug>.json`
+    (`journal.ToolLook`): how it's called, which is its schema without the text in it, and what's said about it, without
+    the digits. Another way to call it makes it the model's again, with its past forgotten (`new` in the result). Another
+    description does that only for a tool the model had given up on, since it may say what was missing.
+  - *A tool it gives up on twice waits three weeks* (`leaveLong`), where it was a week each time. After two tests
+    without an answer the next one got one in 3 of 419 tries, after three or more in 1 of 184, and its last
+    call made again, with no model, never in 301. Three weeks and a week between tests is inside the 30 days the site scores.
+  - *The second try a day later stays.* It's the largest part that's left, and it does find something: 72 of 1,537. Every
+    tool gets it once, and the build that remembers is a day and a half old, so it goes down by itself.
+  - *The spare cores have a budget.* A target gets an hour of one core's time when its program changes
+    (`spareFirst`), and ten minutes of one after each day's rest (`spareAgain`). It rested after half an hour
+    with nothing new, and never got there: Go calls an input new when the same code runs another number of times.
+    Measured on two cores of another machine: the key's rule had reached all the code it ever did after 3 seconds, and
+    went on finding "new" inputs for the whole 5 minutes. Of six rules, three had reached all of theirs within two
+    minutes of one core, and three still found a little more at ten (a tool's answers, a package's data and YAML). Seven bugs were planted:
+    six were found in under 80 seconds of one core, four of those in under two. The seventh, two versions that are each
+    older than the other, wasn't found in an hour, and is found at once with a pair of such versions to start from, which
+    is in `pkgs/fuzz_test.go` now. So what makes these better is what they start from, and not more of the same.
+    What a target has found is kept and is where the next build starts.
+  - *What it can't say from here* is the power itself: none of this was measured on the box.
+  - *Rejected:* leaving out the second day's try, or testing settled servers less often than every 7 and 14 days. Both save
+    more and both check less.
 - **The program sees what the server said.** A tool's error text and the body of an HTTP error
   come back in the reply's `Error`, which the SDK documents as why the call failed. Before, `Error`
   held a fixed phrase and the text sat in `Text`, so a model printing `Error` never saw "missing
@@ -1234,12 +1270,11 @@ small, they use the standard library only, and they treat everything above as da
     hadn't answered before.
   - *Some tools answered, the same ones three times:* 7 days, where it was three. The round only makes the
     calls that worked, so a tool that never did is only found mended by the model, and 7 of 261 tests found one.
-  - *An error brings it back at once,* as before: a call that worked and doesn't now, after a second try, or
+  - *An error brings it back at once,* as before, and since 1 January 2027 a day after its last test at the soonest: a call that worked and doesn't now, after a second try, or
     a tool list that changed. So does the round not getting through to it, or no longer looking: a check vouches
     for no longer than `-retest`.
   - *Why it comes back at all.* The site scores the last 30 days, and a score under 70 counts only with tests
     on two days inside them. At 14 days there are always two. At 28, a slow server's low score would come and go.
-  - *With nothing due,* the lab doesn't test such a server early either. It takes the oldest of the rest, or waits.
   - *The calls are kept, not the programs run again.* A program is mostly finding out what to send, and the call is
     what it found. Making it needs no compiler and no cell. The programs stay in their runs' folders (`code-*.go`).
   - *Rejected:* writing the round's calls as a result, so that they score. Task success says what a model got the
@@ -1280,7 +1315,7 @@ small, they use the standard library only, and they treat everything above as da
     as the list it would replace isn't taken, and a list given by hand with `-targets` stays.
   - *It starts empty.* Explores from before this kept no arguments, so a server's check only opens
     it and lists its tools until the model has been round to it again.
-  - *The model's lane doesn't wait for work either.* With nothing due and nothing asked for, it slept a
+  - *The model's lane doesn't wait for work either,* until 1 January 2027 ("The same checking for less power"). With nothing due and nothing asked for, it slept a
     minute at a time. It tests the server whose last test is oldest instead, an MCP server before an
     API, if that's 20 hours ago or more. One that never answered still waits its week.
   - *Rejected:* a lighter test with the model for the round, since any use of the model is the heat the
@@ -1323,7 +1358,7 @@ small, they use the standard library only, and they treat everything above as da
     times added up (`rounds.json`, the last 120). The stats carry the middle check, the one in twenty,
     the ten slowest by name, the round that's going and the last eight. `anchor-lab status` says them too.
   - *A test with the model was timed already:* `wallMs` in its result, from the first test on. The site shows it.
-  - *The model's lane starts over by itself.* With nothing due it takes the server whose test is oldest.
+  - *The model's lane started over by itself,* until 1 January 2027: with nothing due it took the server whose test was oldest.
   - *A server could be left marked as in use* (found 1 January 2027, from a round that said 3,760 of 1,301 servers and hadn't
     ended in 16 hours). `next` took a server's host by one look at the clock and `step` went by another, a moment
     earlier: a server that fell due between the two was taken, left for later and never given back. Nothing checked it
@@ -2000,7 +2035,7 @@ real run, because the page should be shaped by what the results look like.
 | One tool's description, and its schema, as the model reads them | 500 and 3,000 characters | `block` in `agent/agent.go` |
 | Tries at one tool | 3 | `Attempts` |
 | Tools a locked server is asked about without the model, tests that make it one, and the longest without the model | 2 to 6, 1, 7 days and then 28 | `lockedLeast`, `lockedMost`, `lockedSoon`, `lockedAsk` |
-| How long a call the model found is made again without it, the tests that make it give a tool up, and for how long | 28 days, 2 in a row on two days, 7 days | `keepFor`, `leaveAt`, `leaveFor` |
+| How long a call the model found is made again without it, the tests that make it give a tool up, for how long, and the same after another try | 28 days, 2 in a row on two days, 7 days, 21 days | `keepFor`, `leaveAt`, `leaveFor`, `leaveLong` |
 | Calls to one tool held back because their arguments don't fit its schema, and arguments one of them is told about | 2, 5 | `gateway.HeldBack`, `maxMisfits` |
 | A program's build, and its run | 3 min, 90 s (2 min at most) | `buildLimit`, `JobTimeout`, `maxRunLimit` |
 | A program, and what's kept of its output | 256 KB, 64 KB | `maxSource`, `maxOutput` in `cell.go` |
@@ -2009,7 +2044,8 @@ real run, because the page should be shaped by what the results look like.
 | The first two once the tests agree and the daily round vouches for them, and how many have to | 7 days, 14 days; 3 in a row and 2, on two days or more | `settledAt`, `settledAll`, `lastTest.vouched` |
 | Between two servers | 2 s | `-pause` |
 | The daily round: the least between two checks of a server, checks at once, one check at most | 6 h, 12, 3 min | `-daily`, `dailyAtOnce`, `checkLimit` |
-| The spare cores: at most, what the model may lose, a target's turn, how long with nothing new, its rest | half, 5%, 10 min, 30 min, 24 h | `ANCHOR_LAB_SPARE`, `spareLoss`, `spareSlice`, `spareQuiet`, `spareRest` |
+| The spare cores: at most, what the model may lose, a target's turn | half, 5%, 10 min | `ANCHOR_LAB_SPARE`, `spareLoss`, `spareSlice` |
+| One core's time for a target when its program is new, its rest, and after each | 1 h, 24 h, 10 min | `spareFirst`, `spareRest`, `spareAgain` |
 | Tests at once: the most, what several have to gain, how long a measurement stands, the least context for one | 8, 15%, 7 days, 49,152 tokens | `paceMost`, `paceGain`, `paceAgain`, `laneLeast` |
 | Rounds kept, and in the stats; the slowest checks named there | 120, 8; 10 | `keepRounds`, `roundsShown`, `slowestChecks` |
 | Calls a check makes again, and the arguments kept for one | 40, 8 KB | `checkTools`, `checkArgs` in `agent/check.go` |
@@ -2024,7 +2060,7 @@ real run, because the page should be shaped by what the results look like.
 | A package with everything it brings | 1,500 packages, 400 MB fetched, 3 GB unpacked | `MaxPackages`, `MaxFetch`, `maxUnpacked` |
 | Rounds a recipe is out or reads nothing before it's made again, and before a server that can't be asked is looked at again | 3, 30 days | `sameTrouble`, `sameAgain` |
 | Tools that have to agree, from separate companies | 3, and over half | `quorum` in `same/same.go` |
-| With nothing due, a server is tested early once its last test is | 20 h old | `againIdle` |
+| The soonest the daily round's finding brings a server's next test | a day after the last | `againShort` |
 | Targets from the listings alone, 14 November 2026 | 61 | `anchor-lab targets -data data` |
 | Bench cases: callable, traps, servers | 43, 7, 5 | `bench/cases.go`, version `anchor-lab-bench/1` |
 | Replies asked of the model on one bench server | 16 | `MaxTurns` in `benchCmd` |

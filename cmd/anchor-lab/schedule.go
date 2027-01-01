@@ -18,7 +18,6 @@ const (
 	againShort  = 24 * time.Hour     // something didn't answer: the site scores every try of the last 30 days, and a low score needs a second day
 	againFull   = 3 * 24 * time.Hour // every tool answered
 	againBroken = time.Hour          // the box failed under the test, so there's no result
-	againIdle   = 20 * time.Hour     // with nothing due, a server is tested early once its last test is this old
 	settledAt   = 3                  // tests in a row with the same tools answering, on two days or more, and the next says the same nine times in ten
 	settledAll  = 2                  // the same where every tool answered: there's no tool left for another test to find
 )
@@ -75,7 +74,6 @@ type lastTest struct {
 	first time.Time // when the first of those ended
 	asked time.Time // when the model last wrote programs for it
 	eyed  int       // the days it did, of those tests that wanted a key
-	idle  bool      // no model was needed: every tool is settled for now
 }
 
 // settled says the last few tests agree, so another one soon would only say it again.
@@ -135,19 +133,18 @@ func newSchedule(most time.Duration) *schedule {
 }
 
 // toolsPast is what a model's tests of a server say about each of its tools, as long as the server
-// lists the same ones and is called the same way, with a key or without.
+// is called the same way, with a key or without. A tool that changed starts again by itself (agent.Past.Add).
 type toolsPast struct {
-	schemas int // the size of the list, which changes when a tool or what's said about it does
-	keyed   bool
-	by      map[string]agent.Past
+	keyed bool
+	by    map[string]agent.Past
 }
 
 // remember adds a test to what's known of the server's tools.
 func (s *schedule) remember(r journal.Result) {
 	k := [2]string{r.Slug, r.Model}
 	p := s.tools[k]
-	if p.by == nil || p.schemas != r.SchemaBytes || p.keyed != r.Key {
-		p = toolsPast{schemas: r.SchemaBytes, keyed: r.Key}
+	if p.by == nil || p.keyed != r.Key {
+		p = toolsPast{keyed: r.Key}
 	}
 	by := make(map[string]agent.Past, len(r.PerTool)) // a new map, since a test may be reading the old one
 	for name, was := range p.by {
@@ -185,7 +182,6 @@ func (s *schedule) note(r journal.Result) {
 		if r.Turns > 0 {
 			t.asked = r.Ended
 		}
-		t.idle = r.Turns == 0 && r.Kept+r.Left > 0
 		if r.Status == "auth" && !r.Key {
 			t.keyed, t.first = 1, r.Ended
 			if r.Turns > 0 {
@@ -262,10 +258,19 @@ func (s *schedule) dueAt(t targets.Target, model string) time.Time {
 				at = till
 			}
 		}
-		// the daily round found something the last test didn't see: it's back, or a call that
-		// worked doesn't any more, or its tools changed
-		if c.At.After(last.ended) && c.At.Before(at) && (c.Changed || (last.shut && c.Status == "ok")) {
+		// the daily round found something the last test didn't see. One that's back is tested at once. A
+		// call that worked and doesn't any more, or tools that changed, wait until the last test is a day old: a
+		// server that does that at every check was tested at every check
+		if c.At.After(last.ended) && last.shut && c.Status == "ok" && c.At.Before(at) {
 			at = c.At
+		} else if c.At.After(last.ended) && c.Changed {
+			soon := last.ended.Add(againShort)
+			if c.At.After(soon) {
+				soon = c.At
+			}
+			if soon.Before(at) {
+				at = soon
+			}
 		}
 	}
 	if b, ok := s.broken[t.Slug]; ok && b.Add(againBroken).After(at) {
@@ -314,31 +319,4 @@ func (s *schedule) due(list []targets.Target, model string, now time.Time) []tar
 		out[i] = d[i].t
 	}
 	return out
-}
-
-// early is a server to test when none is due, so the lab doesn't sit idle: the one whose last test is
-// oldest, an MCP server before an API, and none tested in the last 20 hours. One that never answered
-// waits its week, since asking again changes nothing until the daily round finds it changed, and so
-// does one the round vouches for, or whose last test left the model nothing to do: it would only be the
-// round's calls once more.
-func (s *schedule) early(list []targets.Target, model string, now time.Time) (targets.Target, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var best targets.Target
-	var bestAt time.Time
-	have := false
-	for _, t := range list {
-		last, c := s.last(t.Slug, model)
-		if last.ended.IsZero() || last.found == foundNone || last.found == foundNothing || now.Sub(last.ended) < againIdle || last.idle || last.vouched(c) {
-			continue
-		}
-		if b, ok := s.broken[t.Slug]; ok && now.Sub(b) < againBroken {
-			continue
-		}
-		api, bestAPI := t.OpenAPI != "", best.OpenAPI != ""
-		if !have || (bestAPI && !api) || (api == bestAPI && last.ended.Before(bestAt)) {
-			best, bestAt, have = t, last.ended, true
-		}
-	}
-	return best, have
 }

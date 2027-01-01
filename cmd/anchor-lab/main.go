@@ -529,21 +529,10 @@ func run(args []string) error {
 				gate.tested(retestQueued(f.Targets))
 			}
 			if ran == 0 && ctx.Err() == nil {
-				// nothing asked for either: a server's next test early, so the lab isn't idle
+				// nothing asked for either: the time goes to paragraphs, and when none wait the model rests
 				ran := 0
-				if err == nil {
-					ran = all(func(list []targets.Target) (none targets.Target, ok, wait bool) {
-						if begun > 0 && len(last.due(list, model, time.Now())) > ongoing() {
-							return none, false, false
-						}
-						if t, ok := last.early(free(list), model, time.Now()); ok {
-							return started(t)
-						}
-						return none, false, false
-					})
-				}
-				if ran == 0 && o.Brain != nil {
-					ran = writes(ctx, o, writeMost) // nothing to test at all: the time goes to paragraphs
+				if o.Brain != nil {
+					ran = writes(ctx, o, writeMost)
 				}
 				if ran == 0 {
 					sleep(ctx, time.Minute)

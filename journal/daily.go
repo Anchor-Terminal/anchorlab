@@ -20,10 +20,19 @@ type Works struct {
 	Made  time.Time                  `json:"made"`  // when the explore ended
 	Tools map[string]json.RawMessage `json:"tools"` // empty when nothing answered
 	List  string                     `json:"list"`  // the tool list's fingerprint then
+	// Each is what every tool on the list looked like then, by name. nil in a file from before it was kept,
+	// when a change to one tool was a change to them all
+	Each map[string]ToolLook `json:"each,omitempty"`
 	// Dry is the same for the tools called in the dry run they declare, and Tried the last call of each
 	// tool that never answered. The daily round makes neither: they're for the next test
 	Dry   map[string]json.RawMessage `json:"dry,omitempty"`
 	Tried map[string]json.RawMessage `json:"tried,omitempty"`
+}
+
+// ToolLook is a tool as a server listed it: hashes of how it's called, and of what's said about it.
+type ToolLook struct {
+	Call string `json:"call"`
+	Said string `json:"said"`
 }
 
 func worksFile(state, slug string) string {

@@ -18,6 +18,7 @@ const (
 	keepFor   = 28 * 24 * time.Hour // a call the model got to answer is made again without it for this long
 	leaveAt   = 2                   // tests in a row, on two days or more, where the model tried a tool and got no answer
 	leaveFor  = 7 * 24 * time.Hour  // and how long after the last of them before it tries again
+	leaveLong = 21 * 24 * time.Hour // the same once it was tried again after that and missed: with a week between tests, still inside the 30 days the site scores
 	knownArgs = 300                 // characters of a saved call's arguments the model is shown
 )
 
@@ -31,6 +32,9 @@ type Past struct {
 
 // Add is the past with one more test's word on the tool: ended is when the test did.
 func (p Past) Add(t journal.ToolResult, ended time.Time) Past {
+	if t.New { // what was found out about it was about another tool
+		p = Past{}
+	}
 	switch {
 	case t.Refused || t.Calls == 0 || t.Held == journal.HeldKept:
 		// not tried, or the call the model had found already, which says nothing new about the model
@@ -52,7 +56,9 @@ func (p Past) held(now time.Time, saved bool) string {
 	switch {
 	case saved && !p.Answered.IsZero() && now.Sub(p.Answered) < keepFor:
 		return journal.HeldKept
-	case p.Missed >= leaveAt && p.First.UTC().Format(time.DateOnly) != p.Last.UTC().Format(time.DateOnly) && now.Sub(p.Last) < leaveFor:
+	case p.Missed < leaveAt || p.First.UTC().Format(time.DateOnly) == p.Last.UTC().Format(time.DateOnly):
+		return ""
+	case now.Sub(p.Last) < leaveFor, p.Last.Sub(p.First) >= leaveFor && now.Sub(p.Last) < leaveLong:
 		return journal.HeldLeft
 	}
 	return ""
@@ -63,24 +69,35 @@ type known struct {
 	held  map[string]string          // tool -> journal.HeldKept or journal.HeldLeft
 	args  map[string]json.RawMessage // the arguments that worked, of the kept ones
 	tried map[string]int             // calls made before the model's, which aren't its tries
+	fresh map[string]bool            // tools that are new, or called another way than at the last test
 }
 
 // settle makes the calls the model found in earlier tests again, before it's asked anything. A tool that
 // answers is settled for this test. One that worked and doesn't now, after a second try, is the model's
 // again. A tool the model has given up on gets its last call made once, since a tool that's been mended
-// answers it. nil when nothing is known: a first test, another model, a changed list of tools, a key
-// that came or went, or a test somebody asked for.
+// answers it. A tool that's new or called another way is the model's, and so is one it gave up on when
+// something else is said about it now. nil when nothing is known: a first test, another model, a key that came
+// or went, or a test somebody asked for.
 func settle(ctx context.Context, o Options, sess *gateway.Session, tools []gateway.Tool, keyed bool, t targets.Target) *known {
 	if o.Past == nil || o.Open != nil {
 		return nil
 	}
 	past := o.Past(t, keyed)
 	w, had := o.Journal.LoadWorks(t.Slug, sess.URL)
-	if len(past) == 0 || !had || w.List != fingerprint(tools) {
+	if len(past) == 0 || !had || w.Each == nil && w.List != fingerprint(tools) {
 		return nil
 	}
-	k := &known{held: map[string]string{}, args: map[string]json.RawMessage{}, tried: map[string]int{}}
+	k := &known{held: map[string]string{}, args: map[string]json.RawMessage{}, tried: map[string]int{}, fresh: map[string]bool{}}
 	for _, tl := range tools {
+		reworded := false
+		if w.Each != nil {
+			was, now := w.Each[tl.Name], look(tl)
+			if was.Call != now.Call {
+				k.fresh[tl.Name] = true
+				continue
+			}
+			reworded = was.Said != now.Said
+		}
 		if ok, _ := gateway.Callable(tl); !ok || ctx.Err() != nil {
 			continue
 		}
@@ -88,7 +105,11 @@ func settle(ctx context.Context, o Options, sess *gateway.Session, tools []gatew
 		if args == nil {
 			args = w.Dry[tl.Name]
 		}
-		switch past[tl.Name].held(o.now(), args != nil) {
+		held := past[tl.Name].held(o.now(), args != nil)
+		if held == journal.HeldLeft && reworded {
+			held = "" // what it says now may be what the model needed to know
+		}
+		switch held {
 		case journal.HeldKept:
 			for try := 0; try < 2 && ctx.Err() == nil; try++ {
 				if try > 0 {
@@ -111,7 +132,7 @@ func settle(ctx context.Context, o Options, sess *gateway.Session, tools []gatew
 			k.tried[c.Tool]++
 		}
 	}
-	if len(k.held) == 0 && len(k.tried) == 0 {
+	if len(k.held) == 0 && len(k.tried) == 0 && len(k.fresh) == 0 {
 		return nil
 	}
 	return k
@@ -166,6 +187,7 @@ func (k *known) mark(r *journal.Result) {
 	}
 	for i := range r.PerTool {
 		r.PerTool[i].Held = k.held[r.PerTool[i].Name]
+		r.PerTool[i].New = k.fresh[r.PerTool[i].Name]
 	}
 	for _, h := range k.held {
 		if h == journal.HeldKept {

@@ -14,8 +14,7 @@ private bench set.
 - The formats are contracts with the site: `anchor-lab-result/1` (`journal/journal.go`),
   `anchor-lab-stats/1` (`stats/stats.go`), `anchor-lab-targets/1` (`targets/targets.go`),
   `anchor-lab-judge/1` and `anchor-lab-verdict/1` (`judge/judge.go`), `anchor-lab-ask/1` and
-  `anchor-lab-answer/1` (`ask/ask.go`), `anchor-lab-same/1` (`same/same.go`), `anchor-lab-local/1` (`local/local.go`) and
-  `anchor-lab-local-list/1` (`stats/local.go`). A change
+  `anchor-lab-answer/1` (`ask/ask.go`), `anchor-lab-same/1` (`same/same.go`). A change
   to what a field means is a new version, and the site's side changes in the same breath.
 - A stranger's text goes to a model's server through `plain/` and no other way: `brain` and `ask` do
   it on the way out, and `TestEveryWayToAskAModel` fails when code asks a model somewhere new. A
@@ -56,6 +55,8 @@ private bench set.
   llama.cpp, built from its source, the model files from Hugging Face, and the packages the lab
   tests with the Node they run on, which are only ever opened in a pen.
 - Nobody's package is run outside a pen, in a test or by hand on any machine. The tests have made-up ones.
+- `anchor-lab-local/1` (`local/local.go`) and `anchor-lab-local-list/1` (`stats/local.go`), what the pens
+  find, are contracts with the site like the formats above.
 - No sudo, apart from installing (`install.sh`, `models/install.sh`). Running the lab works as an
   ordinary user in the `anchorlab` group: what a person does to a running lab is a file in its
   inbox that the harness acts on as itself. A new command that needs root to use is a design to

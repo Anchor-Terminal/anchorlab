@@ -291,3 +291,29 @@ func TestDailyRoundAtOnce(t *testing.T) {
 		t.Errorf("%d servers were asked while nothing could be reached", len(seen))
 	}
 }
+
+// A server that falls due between two looks at the clock was marked as in use and then left for later, so its
+// mark was never taken off: no round checked it again, and the model's tests waited for its host for good.
+func TestDailyLeavesNoHostInUse(t *testing.T) {
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	h := newHosts()
+	d := newDaily(t.TempDir(), dailyEvery, h, agent.Options{})
+	d.event = func(string, map[string]any) {}
+	d.now = func() time.Time { now = now.Add(10 * time.Millisecond); return now } // as time goes by between two lines
+	checked := 0
+	d.check = func(context.Context, targets.Target) (journal.Check, bool) {
+		checked++
+		return journal.Check{At: now, Status: "ok"}, true
+	}
+	x := targets.Target{Slug: "x", URL: "https://x.example/mcp"}
+	d.last["x"] = journal.Check{At: now.Add(15*time.Millisecond - dailyEvery)} // due between the first look and the second
+	for range 3 {
+		d.step(context.Background(), []targets.Target{x})
+		if h.busy("x.example") {
+			t.Fatal("nobody is checking it and its host is in use")
+		}
+	}
+	if checked != 1 {
+		t.Errorf("checked %d times", checked)
+	}
+}

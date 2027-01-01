@@ -50,7 +50,6 @@ import (
 	"github.com/Anchor-Terminal/anchorlab/journal"
 	"github.com/Anchor-Terminal/anchorlab/judge"
 	"github.com/Anchor-Terminal/anchorlab/pen"
-	"github.com/Anchor-Terminal/anchorlab/prose"
 	"github.com/Anchor-Terminal/anchorlab/seal"
 	"github.com/Anchor-Terminal/anchorlab/stats"
 	"github.com/Anchor-Terminal/anchorlab/targets"
@@ -368,14 +367,8 @@ func run(args []string) error {
 		}
 	}
 	// the paragraphs the site asked for, a few between two tests (package prose)
-	writes := func(ctx context.Context, n int, sides ...agent.Options) int {
-		var bs []prose.Brain
-		for _, o := range sides {
-			if o.Brain != nil {
-				bs = append(bs, o.Brain)
-			}
-		}
-		return writeAsked(ctx, bs, o.Model, *state, n, func(ev string, fields map[string]any) { j.Event("", ev, fields) })
+	writes := func(ctx context.Context, o agent.Options, n int) int {
+		return writeAsked(ctx, o.Brain, o.Model, *state, n, func(ev string, fields map[string]any) { j.Event("", ev, fields) })
 	}
 	j.Event("", "harness.start", map[string]any{"harness": version, "model": o.Model, "targets": *list})
 	var told time.Time // the list whose dropped servers are in the journal
@@ -410,7 +403,7 @@ func run(args []string) error {
 		use(current())
 		if err == nil && *asks && !*once && *only == "" && o.Brain != nil {
 			sameLane.recipes(ctx, o.Brain, o.Model, f.Targets, sameMakes)
-			writes(ctx, writeMost, o)
+			writes(ctx, o, writeMost)
 		}
 		if err == nil && localLane != nil && o.Brain != nil {
 			localLane.recipes(ctx, o.Brain, o.Model, f.Local, localMakes)
@@ -486,7 +479,7 @@ func run(args []string) error {
 				if lane == 0 {
 					if so := sides[0]; recipesNow && *asks && so.Brain != nil {
 						sameLane.recipes(ctx, so.Brain, so.Model, f.Targets, sameMakes)
-						writes(ctx, writeMost, so)
+						writes(ctx, so, writeMost)
 					}
 					if so := sides[0]; recipesNow && localLane != nil && so.Brain != nil {
 						localLane.recipes(ctx, so.Brain, so.Model, f.Local, localMakes)
@@ -539,7 +532,7 @@ func run(args []string) error {
 				// nothing asked for either: the time goes to paragraphs, and when none wait the model rests
 				ran := 0
 				if o.Brain != nil {
-					ran = writes(ctx, writeMost*len(sides), sides...)
+					ran = writes(ctx, o, writeMost)
 				}
 				if ran == 0 {
 					sleep(ctx, time.Minute)

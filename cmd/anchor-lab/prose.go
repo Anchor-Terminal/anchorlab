@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"sync"
 	"time"
 
 	"github.com/Anchor-Terminal/anchorlab/brain"
@@ -14,43 +13,30 @@ import (
 const writeMost = 6
 
 // writeAsked has the model write up to n of the paragraphs the site asked for, in the order it gave them, and
-// says how many it got through. It's called between two tests with one client of the model, as the recipes
-// are, and with one for each lane when there's nothing to test: several at once get more out of the same power.
-func writeAsked(ctx context.Context, bs []prose.Brain, model, state string, n int, event func(ev string, fields map[string]any)) int {
-	if len(bs) == 0 || n <= 0 {
+// says how many it got through. It's called between two tests, as the recipes are.
+func writeAsked(ctx context.Context, b prose.Brain, model, state string, n int, event func(ev string, fields map[string]any)) int {
+	if b == nil || n <= 0 {
 		return 0
 	}
-	wait := prose.Waiting(state)
-	wait = wait[:min(n, len(wait))]
-	var mu sync.Mutex // for what's written so far, which is one file, and for the three below
-	got, next, broke := 0, 0, false
-	together(ctx, min(len(bs), max(len(wait), 1)), func() (it prose.Item, ok, again bool) {
-		mu.Lock()
-		defer mu.Unlock()
-		if broke || next == len(wait) {
-			return it, false, false
+	got := 0
+	for _, it := range prose.Waiting(state) {
+		if got >= n || ctx.Err() != nil {
+			break
 		}
-		next++
-		return wait[next-1], true, false
-	}, func(lane int, it prose.Item) {
-		d, use, err := prose.Write(ctx, bs[lane], model, it, time.Now)
-		mu.Lock()
-		defer mu.Unlock()
+		d, use, err := prose.Write(ctx, b, model, it, time.Now)
 		if err != nil {
 			// the model's server, or the work stopping: it's asked again next time
 			if ctx.Err() == nil {
 				event("write.failed", map[string]any{"id": it.ID, "down": brain.IsDown(err)})
 			}
-			broke = true
-			return
+			break
 		}
 		if err := prose.Save(state, d); err != nil {
 			event("write.failed", map[string]any{"id": it.ID, "disk": true})
-			broke = true
-			return
+			break
 		}
 		got++
 		event("write.done", map[string]any{"id": d.ID, "failed": d.Failed, "tries": d.Tries, "ms": d.Ms, "promptTokens": use.PromptTokens, "outputTokens": use.OutputTokens})
-	})
+	}
 	return got
 }

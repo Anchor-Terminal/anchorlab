@@ -308,8 +308,7 @@ small, they use the standard library only, and they treat everything above as da
     the time: 361 of those tests and 28 of the 62 hours came 20 hours or more after the last test and before the server's time, a few
     of them because something had changed. They found 88 tools that
     hadn't answered before, which the test on time finds some hours or days later. Now the time goes to the site's
-    paragraphs, written side by side as the tests are since that gets more words out of the same power, and when none are
-    waiting the model rests.
+    paragraphs, and when none are waiting the model rests.
   - *What the daily round finds brings a test forward to a day after the last one, and no sooner.* 117 tests and 10 of the
     hours were of a server tested less than 20 hours before. A server with a call that fails now and then was tested with
     the model at every check, five times in a day for one. One that couldn't be opened and is back is still tested at once.
